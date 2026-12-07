@@ -37,11 +37,17 @@ function getModeMeta(mode: TravelMode) {
 
 interface RouteTabProps {
   bundle: TripBundle;
-  activeMember: MemberRecord;
+  activeMember: MemberRecord | null;
   onUpdate: (next: TripBundle) => void;
+  onRequireAuth: () => void;
 }
 
-export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
+export function RouteTab({
+  bundle,
+  activeMember,
+  onUpdate,
+  onRequireAuth,
+}: RouteTabProps) {
   const [insertingAfterIndex, setInsertingAfterIndex] = useState<number | null>(
     null
   );
@@ -63,9 +69,11 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
   const [error, setError] = useState<string | null>(null);
 
   const isClosed = bundle.trip.status === "closed";
+  const canEdit = Boolean(activeMember) && !isClosed;
 
   async function handleInsertStop(e: React.FormEvent) {
     e.preventDefault();
+    if (!activeMember) return onRequireAuth();
     if (!newStopName.trim()) return;
     setBusy(true);
     setError(null);
@@ -84,7 +92,6 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
           stayDuration: newStayDuration.trim(),
           notes: newNotes.trim(),
           modeFromPrev: newMode,
-          actorName: activeMember.displayName,
         }),
       });
       const data = await res.json();
@@ -114,6 +121,7 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
 
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
+    if (!activeMember) return onRequireAuth();
     if (!editingStopId) return;
     setBusy(true);
     setError(null);
@@ -124,7 +132,6 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
         body: JSON.stringify({
           stopId: editingStopId,
           ...editForm,
-          actorName: activeMember.displayName,
         }),
       });
       const data = await res.json();
@@ -139,6 +146,7 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
   }
 
   async function handleReorder(index: number, direction: -1 | 1) {
+    if (!activeMember) return onRequireAuth();
     const target = index + direction;
     if (target < 0 || target >= bundle.stops.length) return;
     const ids = bundle.stops.map((s) => s.id);
@@ -154,7 +162,6 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
         body: JSON.stringify({
           action: "reorder",
           orderedStopIds: ids,
-          actorName: activeMember.displayName,
         }),
       });
       const data = await res.json();
@@ -168,13 +175,14 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
   }
 
   async function handleDeleteStop(stopId: string) {
+    if (!activeMember) return onRequireAuth();
     setBusy(true);
     setError(null);
     try {
       const res = await fetch(
         `/api/trips/${bundle.trip.id}/stops?stopId=${encodeURIComponent(
           stopId
-        )}&actorName=${encodeURIComponent(activeMember.displayName)}`,
+        )}`,
         { method: "DELETE" }
       );
       const data = await res.json();
@@ -188,6 +196,7 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
   }
 
   async function handleModeChange(legId: string, mode: TravelMode) {
+    if (!activeMember) return onRequireAuth();
     setBusy(true);
     setError(null);
     try {
@@ -196,7 +205,6 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode,
-          actorName: activeMember.displayName,
         }),
       });
       const data = await res.json();
@@ -222,16 +230,25 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
             {bundle.stops.map((s) => s.name).join(" → ")}
           </p>
         </div>
-        {!isClosed && (
-          <button
-            type="button"
-            onClick={() => setInsertingAfterIndex(bundle.stops.length - 1)}
-            className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-teal-700"
-          >
-            <Plus className="h-4 w-4" />
-            Add Stop
-          </button>
-        )}
+        {!isClosed &&
+          (canEdit ? (
+            <button
+              type="button"
+              onClick={() => setInsertingAfterIndex(bundle.stops.length - 1)}
+              className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-teal-700"
+            >
+              <Plus className="h-4 w-4" />
+              Add Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onRequireAuth}
+              className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-sm font-medium text-teal-700 hover:bg-teal-100"
+            >
+              Sign in to Edit Route
+            </button>
+          ))}
       </div>
 
       {error && (
@@ -451,7 +468,7 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
                       </div>
                     </div>
 
-                    {!isClosed && (
+                    {canEdit && (
                       <div className="flex items-center gap-1 self-end sm:self-start">
                         <button
                           type="button"
@@ -507,7 +524,7 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
                     </span>
                     <select
                       aria-label={`Travel mode from ${stop.name} to ${nextStop.name}`}
-                      disabled={isClosed || busy}
+                      disabled={!canEdit || busy}
                       value={leg.mode}
                       onChange={(e) =>
                         handleModeChange(leg.id, e.target.value as TravelMode)
@@ -522,7 +539,7 @@ export function RouteTab({ bundle, activeMember, onUpdate }: RouteTabProps) {
                     </select>
                   </div>
 
-                  {!isClosed && (
+                  {canEdit && (
                     <button
                       type="button"
                       onClick={() => setInsertingAfterIndex(idx)}

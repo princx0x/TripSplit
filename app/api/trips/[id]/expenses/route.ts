@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/auth/http";
+import { getSessionMemberId } from "@/lib/auth/session";
 import { addExpense, deleteExpense } from "@/lib/store/db";
 
 export async function POST(
@@ -8,6 +10,7 @@ export async function POST(
   try {
     const { id } = await context.params;
     const body = await request.json();
+    const actorMemberId = await getSessionMemberId(id);
 
     const bundle = await addExpense(id, {
       title: body.title,
@@ -20,15 +23,12 @@ export async function POST(
       selectedMemberIds: body.selectedMemberIds || [],
       overrideMemberIds: body.overrideMemberIds || [],
       exactAmountsMinor: body.exactAmountsMinor,
-      actorName: body.actorName || "Member",
+      actorMemberId,
     });
 
     return NextResponse.json(bundle, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to add expense" },
-      { status: 400 }
-    );
+    return apiErrorResponse(err, "Failed to add expense");
   }
 }
 
@@ -40,7 +40,7 @@ export async function DELETE(
     const { id } = await context.params;
     const { searchParams } = new URL(request.url);
     const expenseId = searchParams.get("expenseId");
-    const actorName = searchParams.get("actorName") || "Member";
+    const actorMemberId = await getSessionMemberId(id);
 
     if (!expenseId) {
       return NextResponse.json(
@@ -49,12 +49,9 @@ export async function DELETE(
       );
     }
 
-    const bundle = await deleteExpense(id, expenseId, actorName);
+    const bundle = await deleteExpense(id, expenseId, actorMemberId);
     return NextResponse.json(bundle);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to delete expense" },
-      { status: 400 }
-    );
+    return apiErrorResponse(err, "Failed to delete expense");
   }
 }

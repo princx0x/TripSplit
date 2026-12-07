@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { hashPassword, verifyPassword } from "@/lib/auth/session";
 import {
   computeExpenseSplits,
   computeTripSummary,
@@ -9,10 +10,15 @@ import {
   type SplitType,
   type TravelMode,
 } from "@/lib/money";
-import { createDemoSeedData, DEMO_TRIP_ID } from "./seed";
+import {
+  createDemoSeedData,
+  DEMO_PASSWORD,
+  DEMO_TRIP_ID,
+} from "./seed";
 import type {
   DatabaseSchema,
   LegRecord,
+  MemberRecord,
   StopRecord,
   TripBundle,
   TripStatus,
@@ -22,6 +28,20 @@ const DATA_DIR = path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "tripsplit.json");
 
 let writeQueue: Promise<unknown> = Promise.resolve();
+
+export class AuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
+export class PermissionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PermissionError";
+  }
+}
 
 function uid(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -39,7 +59,20 @@ function generateJoinCode(): string {
 async function readDb(): Promise<DatabaseSchema> {
   try {
     const raw = await fs.readFile(DATA_FILE, "utf-8");
-    return JSON.parse(raw) as DatabaseSchema;
+    const parsed = JSON.parse(raw) as DatabaseSchema;
+
+    // Auto-migrate pre-auth demo members if needed
+    let migrated = false;
+    for (const m of parsed.members) {
+      if (m.tripId === DEMO_TRIP_ID && !m.passwordHash) {
+        m.passwordHash = hashPassword(DEMO_PASSWORD);
+        migrated = true;
+      }
+    }
+    if (migrated) {
+      await writeDb(parsed);
+    }
+    return parsed;
   } catch {
     const seeded = createDemoSeedData();
     await fs.mkdir(DATA_DIR, { recursive: true });
@@ -66,11 +99,41 @@ function withLock<T>(fn: (db: DatabaseSchema) => Promise<T> | T): Promise<T> {
   return next;
 }
 
-function buildBundle(db: DatabaseSchema, tripId: string): TripBundle | null {
+function sanitizeMember(member: MemberRecord): MemberRecord {
+  const { passwordHash, ...rest } = member;
+  return {
+    ...rest,
+    hasPassword: Boolean(passwordHash),
+  };
+}
+
+function requireActorMember(
+  db: DatabaseSchema,
+  tripId: string,
+  actorMemberId: string | null | undefined
+): MemberRecord {
+  if (!actorMemberId) {
+    throw new AuthError("Sign in with your member password to make changes.");
+  }
+  const actor = db.members.find(
+    (m) => m.id === actorMemberId && m.tripId === tripId
+  );
+  if (!actor) {
+    throw new AuthError("Your session is not valid for this trip. Please sign in again.");
+  }
+  return actor;
+}
+
+function buildBundle(
+  db: DatabaseSchema,
+  tripId: string,
+  authenticatedMemberId?: string | null
+): TripBundle | null {
   const trip = db.trips.find((t) => t.id === tripId);
   if (!trip) return null;
 
-  const members = db.members.filter((m) => m.tripId === tripId);
+  const rawMembers = db.members.filter((m) => m.tripId === tripId);
+  const members = rawMembers.map(sanitizeMember);
   const stops = db.stops
     .filter((s) => s.tripId === tripId)
     .sort((a, b) => a.position - b.position);
@@ -87,6 +150,12 @@ function buildBundle(db: DatabaseSchema, tripId: string): TripBundle | null {
 
   const summary = computeTripSummary(members, expenses);
 
+  const validAuthId =
+    authenticatedMemberId &&
+    members.some((m) => m.id === authenticatedMemberId)
+      ? authenticatedMemberId
+      : null;
+
   return {
     trip,
     members,
@@ -96,6 +165,7 @@ function buildBundle(db: DatabaseSchema, tripId: string): TripBundle | null {
     settlementPayments,
     activityLog,
     summary,
+    authenticatedMemberId: validAuthId,
   };
 }
 
@@ -140,7 +210,8 @@ export async function listTrips() {
 }
 
 export async function getTripBundleByIdOrCode(
-  idOrCode: string
+  idOrCode: string,
+  authenticatedMemberId?: string | null
 ): Promise<TripBundle | null> {
   const db = await readDb();
   const normalized = idOrCode.trim();
@@ -150,7 +221,41 @@ export async function getTripBundleByIdOrCode(
       t.joinCode.toUpperCase() === normalized.toUpperCase()
   );
   if (!trip) return null;
-  return buildBundle(db, trip.id);
+  return buildBundle(db, trip.id, authenticatedMemberId);
+}
+
+export async function authenticateMember(
+  idOrCode: string,
+  memberId: string,
+  password: string
+): Promise<{ bundle: TripBundle; member: MemberRecord }> {
+  const db = await readDb();
+  const normalized = idOrCode.trim();
+  const trip = db.trips.find(
+    (t) =>
+      t.id === normalized ||
+      t.joinCode.toUpperCase() === normalized.toUpperCase()
+  );
+  if (!trip) throw new Error("Trip not found.");
+
+  const member = db.members.find(
+    (m) => m.id === memberId && m.tripId === trip.id
+  );
+  if (!member) throw new Error("Member not found.");
+
+  if (!member.passwordHash) {
+    throw new AuthError("This member has no password configured.");
+  }
+
+  if (!verifyPassword(password, member.passwordHash)) {
+    throw new AuthError("Incorrect password for this member.");
+  }
+
+  const sanitized = sanitizeMember(member);
+  return {
+    bundle: buildBundle(db, trip.id, member.id)!,
+    member: sanitized,
+  };
 }
 
 export async function createTrip(input: {
@@ -161,8 +266,13 @@ export async function createTrip(input: {
   endDate: string;
   currency: string;
   adminName: string;
+  adminPassword: string;
   initialMode?: TravelMode;
-}): Promise<TripBundle> {
+}): Promise<{ bundle: TripBundle; adminMemberId: string }> {
+  if (!input.adminPassword || input.adminPassword.length < 4) {
+    throw new Error("Admin password must be at least 4 characters.");
+  }
+
   return withLock((db) => {
     const tripId = uid("trip");
     let joinCode = generateJoinCode();
@@ -171,6 +281,8 @@ export async function createTrip(input: {
     }
 
     const now = new Date().toISOString();
+    const adminId = uid("mem");
+
     db.trips.push({
       id: tripId,
       name: input.name.trim(),
@@ -186,12 +298,14 @@ export async function createTrip(input: {
     });
 
     db.members.push({
-      id: uid("mem"),
+      id: adminId,
       tripId,
       displayName: input.adminName.trim(),
       role: "admin",
       joinedAt: input.startDate,
       leftAt: null,
+      upiId: null,
+      passwordHash: hashPassword(input.adminPassword),
     });
 
     const originStop: StopRecord = {
@@ -234,14 +348,26 @@ export async function createTrip(input: {
       createdAt: now,
     });
 
-    return buildBundle(db, tripId)!;
+    return {
+      bundle: buildBundle(db, tripId, adminId)!,
+      adminMemberId: adminId,
+    };
   });
 }
 
 export async function joinTrip(
   idOrCode: string,
-  input: { displayName: string; joinedAt: string }
-): Promise<{ bundle: TripBundle; member: MemberRecordLike }> {
+  input: {
+    displayName: string;
+    joinedAt: string;
+    password: string;
+    upiId?: string | null;
+  }
+): Promise<{ bundle: TripBundle; member: MemberRecord }> {
+  if (!input.password || input.password.length < 4) {
+    throw new Error("Password must be at least 4 characters.");
+  }
+
   return withLock((db) => {
     const trip = db.trips.find(
       (t) =>
@@ -260,16 +386,29 @@ export async function joinTrip(
     );
 
     if (existing) {
-      return { bundle: buildBundle(db, trip.id)!, member: existing };
+      if (
+        !existing.passwordHash ||
+        !verifyPassword(input.password, existing.passwordHash)
+      ) {
+        throw new AuthError(
+          `A member named "${existing.displayName}" already exists. Enter their password to sign in.`
+        );
+      }
+      return {
+        bundle: buildBundle(db, trip.id, existing.id)!,
+        member: sanitizeMember(existing),
+      };
     }
 
-    const member = {
+    const member: MemberRecord = {
       id: uid("mem"),
       tripId: trip.id,
       displayName: cleanName,
-      role: "member" as MemberRole,
+      role: "member",
       joinedAt: input.joinedAt,
       leftAt: null,
+      upiId: input.upiId ? input.upiId.trim() : null,
+      passwordHash: hashPassword(input.password),
     };
 
     db.members.push(member);
@@ -283,18 +422,12 @@ export async function joinTrip(
       createdAt: new Date().toISOString(),
     });
 
-    return { bundle: buildBundle(db, trip.id)!, member };
+    return {
+      bundle: buildBundle(db, trip.id, member.id)!,
+      member: sanitizeMember(member),
+    };
   });
 }
-
-type MemberRecordLike = {
-  id: string;
-  tripId: string;
-  displayName: string;
-  role: MemberRole;
-  joinedAt: string;
-  leftAt: string | null;
-};
 
 export async function updateMember(
   tripId: string,
@@ -303,17 +436,39 @@ export async function updateMember(
     role?: MemberRole;
     leftAt?: string | null;
     joinedAt?: string;
-    actorName: string;
+    upiId?: string | null;
+    actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
 
+    const actor = requireActorMember(db, tripId, input.actorMemberId);
     const member = db.members.find(
       (m) => m.id === memberId && m.tripId === tripId
     );
     if (!member) throw new Error("Member not found.");
+
+    const isAdmin = actor.role === "admin";
+    const isSelf = actor.id === memberId;
+
+    if (
+      (input.role !== undefined ||
+        input.leftAt !== undefined ||
+        input.joinedAt !== undefined) &&
+      !isAdmin
+    ) {
+      throw new PermissionError(
+        "Only a Trip Admin can change roles, join dates, or exit status."
+      );
+    }
+
+    if (input.upiId !== undefined && !isSelf && !isAdmin) {
+      throw new PermissionError(
+        "You can only edit your own UPI ID unless you are a Trip Admin."
+      );
+    }
 
     const changes: string[] = [];
     if (input.role && input.role !== member.role) {
@@ -330,38 +485,52 @@ export async function updateMember(
       member.joinedAt = input.joinedAt;
       changes.push(`join date → ${input.joinedAt}`);
     }
+    if (input.upiId !== undefined) {
+      const cleaned = input.upiId ? input.upiId.trim() : null;
+      if (cleaned !== (member.upiId ?? null)) {
+        member.upiId = cleaned;
+        changes.push(cleaned ? "UPI ID updated" : "UPI ID cleared");
+      }
+    }
 
     if (changes.length > 0) {
       trip.version += 1;
       db.activityLog.push({
         id: uid("act"),
         tripId,
-        actorName: input.actorName,
+        actorName: actor.displayName,
         action: "member_updated",
         detail: `Updated ${member.displayName}: ${changes.join(", ")}`,
         createdAt: new Date().toISOString(),
       });
     }
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
 export async function updateTripStatus(
   tripId: string,
   status: TripStatus,
-  actorName: string
+  actorMemberId: string | null
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
+
+    const actor = requireActorMember(db, tripId, actorMemberId);
+    if (actor.role !== "admin") {
+      throw new PermissionError(
+        "Only a Trip Admin can close or reopen the trip."
+      );
+    }
 
     trip.status = status;
     trip.version += 1;
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName,
+      actorName: actor.displayName,
       action: status === "closed" ? "trip_closed" : "trip_reopened",
       detail:
         status === "closed"
@@ -370,7 +539,7 @@ export async function updateTripStatus(
       createdAt: new Date().toISOString(),
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
@@ -384,12 +553,14 @@ export async function addStop(
     stayDuration?: string;
     notes?: string;
     modeFromPrev?: TravelMode;
-    actorName: string;
+    actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
+
+    const actor = requireActorMember(db, tripId, input.actorMemberId);
 
     const stops = db.stops
       .filter((s) => s.tripId === tripId)
@@ -427,13 +598,13 @@ export async function addStop(
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName: input.actorName,
+      actorName: actor.displayName,
       action: "stop_added",
       detail: `Added stop "${newStop.name}" at position #${pos + 1}`,
       createdAt: new Date().toISOString(),
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
@@ -446,13 +617,14 @@ export async function updateStop(
     departureAt?: string;
     stayDuration?: string;
     notes?: string;
-    actorName: string;
+    actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
 
+    const actor = requireActorMember(db, tripId, input.actorMemberId);
     const stop = db.stops.find((s) => s.id === stopId && s.tripId === tripId);
     if (!stop) throw new Error("Stop not found.");
 
@@ -472,25 +644,26 @@ export async function updateStop(
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName: input.actorName,
+      actorName: actor.displayName,
       action: "stop_updated",
       detail: `Updated stop "${stop.name}"`,
       createdAt: new Date().toISOString(),
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
 export async function reorderStops(
   tripId: string,
   orderedStopIds: string[],
-  actorName: string
+  actorMemberId: string | null
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
 
+    const actor = requireActorMember(db, tripId, actorMemberId);
     const currentStops = db.stops.filter((s) => s.tripId === tripId);
     const byId = new Map(currentStops.map((s) => [s.id, s]));
 
@@ -513,24 +686,26 @@ export async function reorderStops(
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName,
+      actorName: actor.displayName,
       action: "stops_reordered",
       detail: `Reordered route: ${reordered.map((s) => s.name).join(" → ")}`,
       createdAt: new Date().toISOString(),
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
 export async function deleteStop(
   tripId: string,
   stopId: string,
-  actorName: string
+  actorMemberId: string | null
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
+
+    const actor = requireActorMember(db, tripId, actorMemberId);
 
     const existing = db.stops
       .filter((s) => s.tripId === tripId)
@@ -557,13 +732,13 @@ export async function deleteStop(
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName,
+      actorName: actor.displayName,
       action: "stop_removed",
       detail: `Removed stop "${target.name}"`,
       createdAt: new Date().toISOString(),
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
@@ -571,12 +746,13 @@ export async function updateLegMode(
   tripId: string,
   legId: string,
   mode: TravelMode,
-  actorName: string
+  actorMemberId: string | null
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
 
+    const actor = requireActorMember(db, tripId, actorMemberId);
     const leg = db.legs.find((l) => l.id === legId && l.tripId === tripId);
     if (!leg) throw new Error("Leg not found.");
 
@@ -589,7 +765,7 @@ export async function updateLegMode(
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName,
+      actorName: actor.displayName,
       action: "leg_mode_changed",
       detail: `Changed travel mode for ${fromStop?.name ?? "?"} → ${
         toStop?.name ?? "?"
@@ -597,7 +773,7 @@ export async function updateLegMode(
       createdAt: new Date().toISOString(),
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
@@ -614,12 +790,24 @@ export async function addExpense(
     selectedMemberIds: string[];
     overrideMemberIds?: string[];
     exactAmountsMinor?: Record<string, number>;
-    actorName: string;
+    actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
+
+    const actor = requireActorMember(db, tripId, input.actorMemberId);
+
+    if (
+      input.overrideMemberIds &&
+      input.overrideMemberIds.length > 0 &&
+      actor.role !== "admin"
+    ) {
+      throw new PermissionError(
+        "Only a Trip Admin can override late-joiner or early-leaver eligibility."
+      );
+    }
 
     const members = db.members.filter((m) => m.tripId === tripId);
     if (!members.some((m) => m.id === input.paidBy)) {
@@ -650,6 +838,7 @@ export async function addExpense(
       selectedMemberIds: input.selectedMemberIds,
       overrideMemberIds: input.overrideMemberIds ?? [],
       splits,
+      createdByMemberId: actor.id,
       createdAt: now,
     });
 
@@ -662,42 +851,55 @@ export async function addExpense(
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName: input.actorName,
+      actorName: actor.displayName,
       action: "expense_added",
       detail: `Added "${input.title.trim()}" (${(input.amountMinor / 100).toFixed(2)} ${trip.currency})${overrideNote}`,
       createdAt: now,
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
 export async function deleteExpense(
   tripId: string,
   expenseId: string,
-  actorName: string
+  actorMemberId: string | null
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
+
+    const actor = requireActorMember(db, tripId, actorMemberId);
 
     const target = db.expenses.find(
       (e) => e.id === expenseId && e.tripId === tripId
     );
     if (!target) throw new Error("Expense not found.");
 
+    const canModify =
+      actor.role === "admin" ||
+      target.paidBy === actor.id ||
+      target.createdByMemberId === actor.id;
+
+    if (!canModify) {
+      throw new PermissionError(
+        "You can only delete expenses you paid for or logged (unless you are a Trip Admin)."
+      );
+    }
+
     db.expenses = db.expenses.filter((e) => e.id !== expenseId);
     trip.version += 1;
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName,
+      actorName: actor.displayName,
       action: "expense_deleted",
       detail: `Removed expense "${target.title}"`,
       createdAt: new Date().toISOString(),
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
@@ -708,12 +910,24 @@ export async function toggleSettlementPaid(
     toMemberId: string;
     amountMinor: number;
     isPaid: boolean;
-    actorName: string;
+    actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
   return withLock((db) => {
     const trip = db.trips.find((t) => t.id === tripId);
     if (!trip) throw new Error("Trip not found.");
+
+    const actor = requireActorMember(db, tripId, input.actorMemberId);
+    const canToggle =
+      actor.role === "admin" ||
+      actor.id === input.fromMemberId ||
+      actor.id === input.toMemberId;
+
+    if (!canToggle) {
+      throw new PermissionError(
+        "Only the payer, payee, or a Trip Admin can mark this settlement as paid."
+      );
+    }
 
     const existing = db.settlementPayments.find(
       (p) =>
@@ -743,7 +957,7 @@ export async function toggleSettlementPaid(
     db.activityLog.push({
       id: uid("act"),
       tripId,
-      actorName: input.actorName,
+      actorName: actor.displayName,
       action: "settlement_toggled",
       detail: `${input.isPaid ? "Marked settled" : "Marked pending"}: ${(
         input.amountMinor / 100
@@ -751,11 +965,13 @@ export async function toggleSettlementPaid(
       createdAt: now,
     });
 
-    return buildBundle(db, tripId)!;
+    return buildBundle(db, tripId, actor.id)!;
   });
 }
 
-export async function resetDemoTrip(): Promise<TripBundle> {
+export async function resetDemoTrip(
+  authenticatedMemberId?: string | null
+): Promise<TripBundle> {
   return withLock((db) => {
     const seeded = createDemoSeedData();
     db.trips = [
@@ -786,6 +1002,6 @@ export async function resetDemoTrip(): Promise<TripBundle> {
       ...seeded.activityLog,
     ];
 
-    return buildBundle(db, DEMO_TRIP_ID)!;
+    return buildBundle(db, DEMO_TRIP_ID, authenticatedMemberId)!;
   });
 }

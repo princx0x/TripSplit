@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildUpiPayLink,
   computeExpenseSplits,
   computeMemberBalances,
   computeTripSummary,
+  explainExpenseCharges,
   simplifyDebts,
   type MoneyExpense,
   type MoneyMember,
@@ -243,5 +245,73 @@ describe("lib/money engine", () => {
       { fromMemberId: "riya", toMemberId: "aman", amountMinor: 170000 },
       { fromMemberId: "neha", toMemberId: "aman", amountMinor: 30000 },
     ]);
+  });
+
+  it("explains why each member was charged or excluded per expense", () => {
+    const dinnerSplits = computeExpenseSplits({
+      amountMinor: 240000,
+      splitType: "equal",
+      members,
+      expenseDate: "2026-12-08",
+      selectedMemberIds: ["aman", "riya", "karan", "neha"],
+    }).splits;
+
+    const report = explainExpenseCharges({
+      expense: {
+        id: "e-dinner",
+        title: "Jaipur dinner",
+        amountMinor: 240000,
+        category: "food",
+        expenseDate: "2026-12-08",
+        paidBy: "riya",
+        splitType: "equal",
+        isFixedCost: false,
+        splits: dinnerSplits,
+      },
+      members,
+      selectedMemberIds: ["aman", "riya", "karan", "neha"],
+      currency: "INR",
+    });
+
+    expect(report.eligibleCount).toBe(3);
+    expect(report.formulaSummary).toContain("3 people");
+
+    const byId = Object.fromEntries(
+      report.memberExplanations.map((m) => [m.memberId, m])
+    );
+    expect(byId.neha.included).toBe(false);
+    expect(byId.neha.reason).toBe("joined_after");
+    expect(byId.neha.shareMinor).toBe(0);
+    expect(byId.neha.explanation).toContain("joined the trip on 2026-12-10");
+
+    expect(byId.riya.included).toBe(true);
+    expect(byId.riya.paidMinor).toBe(240000);
+    expect(byId.riya.shareMinor).toBe(80000);
+    expect(byId.riya.netImpactMinor).toBe(160000);
+    expect(byId.riya.explanation).toContain("own share");
+  });
+
+  it("builds valid UPI deep links and rejects invalid UPI IDs", () => {
+    const link = buildUpiPayLink({
+      upiId: "aman.tripsplit@okaxis",
+      payeeName: "Aman",
+      amountMinor: 290050,
+      note: "Rajasthan Trip",
+    });
+
+    expect(link).not.toBeNull();
+    expect(link).toContain("upi://pay?");
+    expect(link).toContain("pa=aman.tripsplit%40okaxis");
+    expect(link).toContain("pn=Aman");
+    expect(link).toContain("am=2900.50");
+    expect(link).toContain("cu=INR");
+
+    expect(
+      buildUpiPayLink({
+        upiId: "invalid-without-at",
+        payeeName: "Aman",
+        amountMinor: 10000,
+      })
+    ).toBeNull();
   });
 });

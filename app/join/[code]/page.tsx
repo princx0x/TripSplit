@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { Compass, Users } from "lucide-react";
+import { Compass, Eye, EyeOff, Lock, Users } from "lucide-react";
 import type { TripBundle } from "@/lib/store/types";
 
 export default function JoinTripPage() {
@@ -14,6 +14,9 @@ export default function JoinTripPage() {
   const [bundle, setBundle] = useState<TripBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPass, setShowPass] = useState(false);
+  const [upiId, setUpiId] = useState("");
   const [joinedAt, setJoinedAt] = useState(
     new Date().toISOString().slice(0, 10)
   );
@@ -42,7 +45,10 @@ export default function JoinTripPage() {
 
   async function handleJoin(e: React.FormEvent) {
     e.preventDefault();
-    if (!bundle || !displayName.trim()) return;
+    if (!bundle || !displayName.trim() || password.length < 4) {
+      setError("Enter your name and a password of at least 4 characters.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -52,18 +58,12 @@ export default function JoinTripPage() {
         body: JSON.stringify({
           displayName: displayName.trim(),
           joinedAt,
+          password,
+          upiId: upiId.trim() || null,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to join trip");
-      try {
-        window.localStorage.setItem(
-          `tripsplit-actor-${bundle.trip.id}`,
-          data.member.id
-        );
-      } catch {
-        // ignore
-      }
       router.push(`/trip/${bundle.trip.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to join trip");
@@ -72,15 +72,20 @@ export default function JoinTripPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-600 text-white">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-white to-teal-50/50 px-4 py-10">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-md space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white shadow-xs">
             <Compass className="h-5 w-5" />
           </div>
           <div>
             <h1 className="text-lg font-bold text-slate-900">Join TripSplit</h1>
-            <p className="text-xs text-slate-500">Invite code: {code}</p>
+            <p className="text-xs text-slate-500">
+              Invite code:{" "}
+              <span className="font-mono font-semibold text-slate-800">
+                {code}
+              </span>
+            </p>
           </div>
         </div>
 
@@ -128,12 +133,42 @@ export default function JoinTripPage() {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Neha"
+                  placeholder="e.g. Neha (or your existing name to sign in)"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
                 />
               </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Personal Password (min 4 chars — protects your expenses)
+                </label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type={showPass ? "text" : "password"}
+                    required
+                    minLength={4}
+                    placeholder="Choose or enter your password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-9 text-sm outline-none focus:border-teal-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((v) => !v)}
+                    className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPass ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-600">
                   Join Date (You won&apos;t be charged for expenses before this
@@ -147,12 +182,26 @@ export default function JoinTripPage() {
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
                 />
               </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  UPI ID (optional — for receiving settlements)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. neha@okaxis"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm outline-none focus:border-teal-500"
+                />
+              </div>
+
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-xl bg-teal-600 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                className="w-full rounded-xl bg-teal-600 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-teal-700 disabled:opacity-50"
               >
-                {busy ? "Joining..." : "Join Trip"}
+                {busy ? "Joining..." : "Join Trip & Sign In"}
               </button>
             </form>
           </>

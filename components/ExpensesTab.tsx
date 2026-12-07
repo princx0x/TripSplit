@@ -3,8 +3,10 @@
 import { useMemo, useState } from "react";
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  HelpCircle,
   Lock,
   Plus,
   Receipt,
@@ -13,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   evaluateMemberEligibility,
+  explainExpenseCharges,
   formatCurrency,
   type ExpenseCategory,
   type SplitType,
@@ -34,23 +37,33 @@ const CATEGORIES: Array<{ value: ExpenseCategory; label: string }> = [
 
 interface ExpensesTabProps {
   bundle: TripBundle;
-  activeMember: MemberRecord;
+  activeMember: MemberRecord | null;
   onUpdate: (next: TripBundle) => void;
+  onRequireAuth: () => void;
 }
 
 export function ExpensesTab({
   bundle,
   activeMember,
   onUpdate,
+  onRequireAuth,
 }: ExpensesTabProps) {
   const [showForm, setShowForm] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [chargeFilter, setChargeFilter] = useState<
+    "all" | "charged" | "excluded"
+  >("all");
+  const [guestInspectId, setGuestInspectId] = useState<string>(
+    bundle.members[0]?.id ?? ""
+  );
 
   const [title, setTitle] = useState("");
   const [amountMajor, setAmountMajor] = useState("");
   const [category, setCategory] = useState<ExpenseCategory>("food");
   const [expenseDate, setExpenseDate] = useState(bundle.trip.startDate);
-  const [paidBy, setPaidBy] = useState(activeMember.id);
+  const [paidBy, setPaidBy] = useState(
+    activeMember?.id ?? bundle.members[0]?.id ?? ""
+  );
   const [splitType, setSplitType] = useState<SplitType>("equal");
   const [isFixedCost, setIsFixedCost] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>(
@@ -65,7 +78,14 @@ export function ExpensesTab({
   const [error, setError] = useState<string | null>(null);
 
   const isClosed = bundle.trip.status === "closed";
-  const isAdmin = activeMember.role === "admin";
+  const isAdmin = activeMember?.role === "admin";
+  const inspectMember = useMemo(
+    () =>
+      activeMember ??
+      bundle.members.find((m) => m.id === guestInspectId) ??
+      bundle.members[0],
+    [activeMember, bundle.members, guestInspectId]
+  );
   const memberById = useMemo(
     () => new Map(bundle.members.map((m) => [m.id, m])),
     [bundle.members]
@@ -96,6 +116,7 @@ export function ExpensesTab({
 
   async function handleAddExpense(e: React.FormEvent) {
     e.preventDefault();
+    if (!activeMember) return onRequireAuth();
     setError(null);
     const parsedAmount = Number(amountMajor);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -146,7 +167,6 @@ export function ExpensesTab({
           overrideMemberIds: isAdmin ? overrideIds : [],
           exactAmountsMinor:
             splitType === "exact" ? exactAmountsMinor : undefined,
-          actorName: activeMember.displayName,
         }),
       });
       const data = await res.json();
@@ -165,13 +185,14 @@ export function ExpensesTab({
   }
 
   async function handleDeleteExpense(expenseId: string) {
+    if (!activeMember) return onRequireAuth();
     setBusy(true);
     setError(null);
     try {
       const res = await fetch(
         `/api/trips/${bundle.trip.id}/expenses?expenseId=${encodeURIComponent(
           expenseId
-        )}&actorName=${encodeURIComponent(activeMember.displayName)}`,
+        )}`,
         { method: "DELETE" }
       );
       const data = await res.json();
@@ -184,64 +205,155 @@ export function ExpensesTab({
     }
   }
 
-  function renderWhyCharged(exp: ExpenseRecord) {
-    const elig = evaluateMemberEligibility({
-      members: bundle.members,
-      expenseDate: exp.expenseDate,
-      selectedMemberIds: exp.selectedMemberIds,
-      overrideMemberIds: exp.overrideMemberIds,
+  const reportsByExpenseId = useMemo(() => {
+    const map = new Map<
+      string,
+      ReturnType<typeof explainExpenseCharges>
+    >();
+    for (const exp of bundle.expenses) {
+      map.set(
+        exp.id,
+        explainExpenseCharges({
+          expense: exp,
+          members: bundle.members,
+          selectedMemberIds: exp.selectedMemberIds,
+          overrideMemberIds: exp.overrideMemberIds,
+          currency: bundle.trip.currency,
+        })
+      );
+    }
+    return map;
+  }, [bundle.expenses, bundle.members, bundle.trip.currency]);
+
+  const personalStats = useMemo(() => {
+    let chargedCount = 0;
+    let excludedCount = 0;
+    let totalShareMinor = 0;
+    let totalPaidMinor = 0;
+
+    for (const exp of bundle.expenses) {
+      const report = reportsByExpenseId.get(exp.id);
+      const mine = report?.memberExplanations.find(
+        (m) => m.memberId === inspectMember?.id
+      );
+      if (mine?.included) {
+        chargedCount += 1;
+        totalShareMinor += mine.shareMinor;
+      } else {
+        excludedCount += 1;
+      }
+      if (exp.paidBy === inspectMember?.id) {
+        totalPaidMinor += exp.amountMinor;
+      }
+    }
+
+    return {
+      chargedCount,
+      excludedCount,
+      totalShareMinor,
+      totalPaidMinor,
+    };
+  }, [bundle.expenses, reportsByExpenseId, inspectMember?.id]);
+
+  const filteredExpenses = useMemo(() => {
+    if (chargeFilter === "all") return bundle.expenses;
+    return bundle.expenses.filter((exp) => {
+      const report = reportsByExpenseId.get(exp.id);
+      const mine = report?.memberExplanations.find(
+        (m) => m.memberId === inspectMember?.id
+      );
+      return chargeFilter === "charged" ? Boolean(mine?.included) : !mine?.included;
     });
-    const splitByMember = new Map(
-      exp.splits.map((s) => [s.memberId, s.shareMinor])
+  }, [bundle.expenses, chargeFilter, reportsByExpenseId, inspectMember?.id]);
+
+  function getReasonBadgeClass(reason: string) {
+    if (reason === "included") return "bg-emerald-100 text-emerald-700";
+    if (reason === "admin_override") return "bg-indigo-100 text-indigo-700";
+    if (reason === "joined_after" || reason === "left_before") {
+      return "bg-amber-100 text-amber-800";
+    }
+    return "bg-slate-200 text-slate-600";
+  }
+
+  function renderWhyCharged(exp: ExpenseRecord) {
+    const report = reportsByExpenseId.get(exp.id);
+    if (!report) return null;
+
+    const mine = report.memberExplanations.find(
+      (m) => m.memberId === inspectMember?.id
     );
 
     return (
-      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Split Breakdown — Why was I charged?
-        </p>
+      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <HelpCircle className="h-3.5 w-3.5 text-teal-600" />
+            Why was I charged? — Split Breakdown
+          </p>
+          <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700">
+            {report.formulaSummary}
+          </span>
+        </div>
+
+        {mine && inspectMember && (
+          <div
+            className={`rounded-xl border p-3 text-xs ${
+              mine.included
+                ? "border-teal-200 bg-teal-50/70 text-teal-950"
+                : "border-amber-200 bg-amber-50/70 text-amber-950"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">
+                For {inspectMember.displayName}: {mine.headline}
+              </span>
+              {mine.paidMinor > 0 && (
+                <span className="font-semibold">
+                  Paid {formatCurrency(mine.paidMinor, bundle.trip.currency)} ·
+                  Net{" "}
+                  {mine.netImpactMinor >= 0 ? "+" : ""}
+                  {formatCurrency(mine.netImpactMinor, bundle.trip.currency)}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 leading-relaxed opacity-90">
+              {mine.explanation}
+            </p>
+          </div>
+        )}
+
         <div className="grid gap-2 sm:grid-cols-2">
-          {bundle.members.map((m) => {
-            const share = splitByMember.get(m.id) ?? 0;
-            const status = elig.find((x) => x.memberId === m.id);
-            let reasonLabel = "Included in split";
-            let badgeClass = "bg-emerald-100 text-emerald-700";
-
-            if (status?.reason === "joined_after") {
-              reasonLabel = `Joined on ${m.joinedAt} (after expense)`;
-              badgeClass = "bg-amber-100 text-amber-800";
-            } else if (status?.reason === "left_before") {
-              reasonLabel = `Left on ${m.leftAt} (before expense)`;
-              badgeClass = "bg-amber-100 text-amber-800";
-            } else if (status?.reason === "not_selected") {
-              reasonLabel = "Not part of this expense";
-              badgeClass = "bg-slate-200 text-slate-600";
-            } else if (status?.reason === "admin_override") {
-              reasonLabel = "Admin override included";
-              badgeClass = "bg-indigo-100 text-indigo-700";
-            }
-
-            return (
-              <div
-                key={m.id}
-                className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs border border-slate-200"
-              >
-                <div>
-                  <span className="font-medium text-slate-800">
-                    {m.displayName}
+          {report.memberExplanations.map((item) => (
+            <div
+              key={item.memberId}
+              className={`rounded-lg border bg-white p-3 text-xs ${
+                item.memberId === inspectMember?.id
+                  ? "border-teal-300 ring-1 ring-teal-200"
+                  : "border-slate-200"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-slate-900">
+                    {item.displayName}
                   </span>
                   <span
-                    className={`ml-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${badgeClass}`}
+                    className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${getReasonBadgeClass(
+                      item.reason
+                    )}`}
                   >
-                    {reasonLabel}
+                    {item.headline}
                   </span>
                 </div>
-                <span className="font-semibold text-slate-900">
-                  {formatCurrency(share, bundle.trip.currency)}
+                <span className="font-bold text-slate-900">
+                  {formatCurrency(item.shareMinor, bundle.trip.currency)}
                 </span>
               </div>
-            );
-          })}
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                {item.explanation}
+              </p>
+            </div>
+          ))}
         </div>
       </div>
     );
@@ -261,16 +373,25 @@ export function ExpensesTab({
             </span>
           </p>
         </div>
-        {!isClosed && (
-          <button
-            type="button"
-            onClick={() => setShowForm((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-teal-700"
-          >
-            <Plus className="h-4 w-4" />
-            {showForm ? "Close Form" : "Add Expense"}
-          </button>
-        )}
+        {!isClosed &&
+          (activeMember ? (
+            <button
+              type="button"
+              onClick={() => setShowForm((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-teal-700"
+            >
+              <Plus className="h-4 w-4" />
+              {showForm ? "Close Form" : "Add Expense"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onRequireAuth}
+              className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-sm font-medium text-teal-700 hover:bg-teal-100"
+            >
+              Sign in to Add Expense
+            </button>
+          ))}
       </div>
 
       {error && (
@@ -280,7 +401,7 @@ export function ExpensesTab({
         </div>
       )}
 
-      {showForm && !isClosed && (
+      {showForm && !isClosed && activeMember && (
         <form
           onSubmit={handleAddExpense}
           className="rounded-2xl border border-teal-200 bg-white p-5 shadow-sm space-y-4"
@@ -485,6 +606,87 @@ export function ExpensesTab({
         </form>
       )}
 
+      {bundle.expenses.length > 0 && inspectMember && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+              <CheckCircle2 className="h-4 w-4 text-teal-600" />
+              {!activeMember ? (
+                <select
+                  aria-label="Inspect charges as member"
+                  value={inspectMember.id}
+                  onChange={(e) => setGuestInspectId(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-900"
+                >
+                  {bundle.members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName}&apos;s Charges
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                `${inspectMember.displayName}'s Charges:`
+              )}
+            </span>
+            <span>
+              Total charged:{" "}
+              <strong className="text-slate-900">
+                {formatCurrency(
+                  personalStats.totalShareMinor,
+                  bundle.trip.currency
+                )}
+              </strong>
+            </span>
+            <span>·</span>
+            <span>
+              Paid:{" "}
+              <strong className="text-slate-900">
+                {formatCurrency(
+                  personalStats.totalPaidMinor,
+                  bundle.trip.currency
+                )}
+              </strong>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setChargeFilter("all")}
+              className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                chargeFilter === "all"
+                  ? "bg-slate-900 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              All ({bundle.expenses.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setChargeFilter("charged")}
+              className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                chargeFilter === "charged"
+                  ? "bg-teal-600 text-white"
+                  : "bg-teal-50 text-teal-700 hover:bg-teal-100"
+              }`}
+            >
+              Charged to me ({personalStats.chargedCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setChargeFilter("excluded")}
+              className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                chargeFilter === "excluded"
+                  ? "bg-amber-600 text-white"
+                  : "bg-amber-50 text-amber-800 hover:bg-amber-100"
+              }`}
+            >
+              Excluded ({personalStats.excludedCount})
+            </button>
+          </div>
+        </div>
+      )}
+
       {bundle.expenses.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
           <Receipt className="mx-auto h-8 w-8 text-slate-400" />
@@ -493,11 +695,30 @@ export function ExpensesTab({
             Add your first hotel, food, or transport cost above.
           </p>
         </div>
+      ) : filteredExpenses.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+          No expenses match the selected filter for{" "}
+          {inspectMember?.displayName ?? "this member"}.
+        </div>
       ) : (
         <div className="space-y-3">
-          {bundle.expenses.map((exp) => {
+          {filteredExpenses.map((exp) => {
             const payer = memberById.get(exp.paidBy);
+            const creator = exp.createdByMemberId
+              ? memberById.get(exp.createdByMemberId)
+              : null;
             const isExpanded = expandedId === exp.id;
+            const report = reportsByExpenseId.get(exp.id);
+            const mine = report?.memberExplanations.find(
+              (m) => m.memberId === inspectMember?.id
+            );
+            const canDelete =
+              Boolean(activeMember) &&
+              !isClosed &&
+              (isAdmin ||
+                exp.paidBy === activeMember?.id ||
+                exp.createdByMemberId === activeMember?.id);
+
             return (
               <div
                 key={exp.id}
@@ -518,12 +739,24 @@ export function ExpensesTab({
                           Fixed Cost
                         </span>
                       )}
+                      {mine && inspectMember && (
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${getReasonBadgeClass(
+                            mine.reason
+                          )}`}
+                        >
+                          {inspectMember.displayName}: {mine.headline}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-500">
                       {exp.expenseDate} · Paid by{" "}
                       <span className="font-medium text-slate-700">
                         {payer?.displayName ?? "Unknown"}
                       </span>{" "}
+                      {creator && creator.id !== payer?.id && (
+                        <span>· Logged by {creator.displayName} </span>
+                      )}
                       · Split ({exp.splitType}) among {exp.splits.length}{" "}
                       {exp.splits.length === 1 ? "person" : "people"}
                     </p>
@@ -538,29 +771,43 @@ export function ExpensesTab({
                       onClick={() =>
                         setExpandedId(isExpanded ? null : exp.id)
                       }
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                     >
+                      <HelpCircle className="h-3.5 w-3.5 text-teal-600" />
                       {isExpanded ? (
                         <>
                           Hide <ChevronUp className="h-3.5 w-3.5" />
                         </>
                       ) : (
                         <>
-                          Split info <ChevronDown className="h-3.5 w-3.5" />
+                          Why was I charged?{" "}
+                          <ChevronDown className="h-3.5 w-3.5" />
                         </>
                       )}
                     </button>
-                    {!isClosed && (
-                      <button
-                        type="button"
-                        title="Delete expense"
-                        disabled={busy}
-                        onClick={() => handleDeleteExpense(exp.id)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
+                    {!isClosed &&
+                      (canDelete ? (
+                        <button
+                          type="button"
+                          title="Delete expense"
+                          disabled={busy}
+                          onClick={() => handleDeleteExpense(exp.id)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      ) : (
+                        <span
+                          title={
+                            activeMember
+                              ? "Protected — only creator, payer, or Trip Admin can delete"
+                              : "Sign in to manage expenses"
+                          }
+                          className="rounded-lg p-1.5 text-slate-300"
+                        >
+                          <Lock className="h-4 w-4" />
+                        </span>
+                      ))}
                   </div>
                 </div>
 

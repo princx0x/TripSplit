@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { TripWorkspace } from "@/components/TripWorkspace";
+import { getSessionMemberId } from "@/lib/auth/session";
 import { getTripBundleByIdOrCode } from "@/lib/store/db";
 
 export const dynamic = "force-dynamic";
@@ -10,9 +11,9 @@ export default async function TripPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const bundle = await getTripBundleByIdOrCode(id);
+  const base = await getTripBundleByIdOrCode(id);
 
-  if (!bundle) {
+  if (!base) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
         <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
@@ -30,6 +31,9 @@ export default async function TripPage({
       </div>
     );
   }
+
+  const authMemberId = await getSessionMemberId(base.trip.id);
+  const bundle = (await getTripBundleByIdOrCode(base.trip.id, authMemberId))!;
 
   return <TripWorkspace initialBundle={bundle} />;
 }

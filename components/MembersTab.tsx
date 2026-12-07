@@ -4,7 +4,10 @@ import { useState } from "react";
 import {
   Check,
   Copy,
+  Eye,
+  EyeOff,
   History,
+  KeyRound,
   Shield,
   UserMinus,
   UserPlus,
@@ -15,25 +18,28 @@ import type { MemberRecord, TripBundle } from "@/lib/store/types";
 
 interface MembersTabProps {
   bundle: TripBundle;
-  activeMember: MemberRecord;
+  activeMember: MemberRecord | null;
   onUpdate: (next: TripBundle) => void;
-  onSelectMember: (memberId: string) => void;
+  onRequestSignIn: (memberId?: string) => void;
 }
 
 export function MembersTab({
   bundle,
   activeMember,
   onUpdate,
-  onSelectMember,
+  onRequestSignIn,
 }: MembersTabProps) {
   const [newName, setNewName] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [showNewPass, setShowNewPass] = useState(false);
   const [newJoinDate, setNewJoinDate] = useState(bundle.trip.startDate);
   const [leaveDates, setLeaveDates] = useState<Record<string, string>>({});
+  const [upiInputs, setUpiInputs] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isAdmin = activeMember.role === "admin";
+  const isAdmin = activeMember?.role === "admin";
   const isClosed = bundle.trip.status === "closed";
 
   const inviteUrl =
@@ -53,7 +59,10 @@ export function MembersTab({
 
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (!newName.trim() || newPassword.length < 4) {
+      setError("Enter member name and password (at least 4 characters).");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -63,12 +72,14 @@ export function MembersTab({
         body: JSON.stringify({
           displayName: newName.trim(),
           joinedAt: newJoinDate,
+          password: newPassword,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to add member");
       onUpdate(data.bundle);
       setNewName("");
+      setNewPassword("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add member");
     } finally {
@@ -77,6 +88,7 @@ export function MembersTab({
   }
 
   async function handleMarkLeft(member: MemberRecord, leftAt: string | null) {
+    if (!activeMember) return onRequestSignIn();
     setBusy(true);
     setError(null);
     try {
@@ -87,7 +99,6 @@ export function MembersTab({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             leftAt,
-            actorName: activeMember.displayName,
           }),
         }
       );
@@ -102,6 +113,7 @@ export function MembersTab({
   }
 
   async function handleRoleChange(member: MemberRecord, role: MemberRole) {
+    if (!activeMember) return onRequestSignIn();
     setBusy(true);
     setError(null);
     try {
@@ -112,7 +124,6 @@ export function MembersTab({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             role,
-            actorName: activeMember.displayName,
           }),
         }
       );
@@ -126,20 +137,47 @@ export function MembersTab({
     }
   }
 
+  async function handleSaveUpi(member: MemberRecord) {
+    if (!activeMember) return onRequestSignIn(member.id);
+    const val = (upiInputs[member.id] ?? member.upiId ?? "").trim();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/trips/${bundle.trip.id}/members/${member.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            upiId: val || null,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save UPI ID");
+      onUpdate(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save UPI ID");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
-              Invite & Collaborate
+              Invite &amp; Collaborate
             </h2>
             <p className="text-sm text-slate-500">
               Share join code{" "}
               <span className="rounded bg-slate-100 px-2 py-0.5 font-mono font-semibold text-slate-800">
                 {bundle.trip.joinCode}
               </span>{" "}
-              or invite link so friends can join mid-trip.
+              or invite link so friends can join mid-trip with their own
+              password.
             </p>
           </div>
           <button
@@ -169,11 +207,33 @@ export function MembersTab({
             <input
               type="text"
               required
-              placeholder="Add member name..."
+              placeholder="New member name..."
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              className="sm:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
             />
+            <div className="relative">
+              <input
+                type={showNewPass ? "text" : "password"}
+                required
+                minLength={4}
+                placeholder="Password (min 4 chars)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 py-2 pl-3 pr-9 text-sm outline-none focus:border-teal-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPass((v) => !v)}
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+              >
+                {showNewPass ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
             <input
               type="date"
               required
@@ -187,7 +247,7 @@ export function MembersTab({
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50"
             >
               <UserPlus className="h-4 w-4" />
-              Join / Add
+              Join &amp; Sign In
             </button>
           </form>
         )}
@@ -208,7 +268,7 @@ export function MembersTab({
         </div>
         <div className="divide-y divide-slate-100">
           {bundle.members.map((m) => {
-            const isActiveUser = m.id === activeMember.id;
+            const isActiveUser = m.id === activeMember?.id;
             const leaveInput = leaveDates[m.id] ?? bundle.trip.endDate;
             return (
               <div
@@ -216,7 +276,7 @@ export function MembersTab({
                 className="flex flex-wrap items-center justify-between gap-3 py-3"
               >
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-slate-900">
                       {m.displayName}
                     </span>
@@ -232,7 +292,7 @@ export function MembersTab({
                     </span>
                     {isActiveUser && (
                       <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-teal-700">
-                        You
+                        Signed in
                       </span>
                     )}
                     {m.leftAt && (
@@ -244,17 +304,44 @@ export function MembersTab({
                   <p className="text-xs text-slate-500">
                     Joined: {m.joinedAt}
                     {m.leftAt ? ` · Left: ${m.leftAt}` : " · Active"}
+                    {m.upiId ? ` · UPI: ${m.upiId}` : ""}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {(isActiveUser || isAdmin) && !isClosed && (
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        placeholder="UPI ID (name@upi)"
+                        value={upiInputs[m.id] ?? m.upiId ?? ""}
+                        onChange={(e) =>
+                          setUpiInputs((prev) => ({
+                            ...prev,
+                            [m.id]: e.target.value,
+                          }))
+                        }
+                        className="w-40 rounded-lg border border-slate-200 px-2 py-1 text-xs font-mono outline-none focus:border-teal-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSaveUpi(m)}
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        Save UPI
+                      </button>
+                    </div>
+                  )}
+
                   {!isActiveUser && (
                     <button
                       type="button"
-                      onClick={() => onSelectMember(m.id)}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                      onClick={() => onRequestSignIn(m.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
-                      Switch to {m.displayName}
+                      <KeyRound className="h-3 w-3 text-indigo-600" />
+                      Sign in as {m.displayName}
                     </button>
                   )}
 

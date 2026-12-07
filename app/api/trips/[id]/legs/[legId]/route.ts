@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/auth/http";
+import { getSessionMemberId } from "@/lib/auth/session";
 import { updateLegMode } from "@/lib/store/db";
 
 export async function PATCH(
@@ -8,6 +10,7 @@ export async function PATCH(
   try {
     const { id, legId } = await context.params;
     const body = await request.json();
+    const actorMemberId = await getSessionMemberId(id);
 
     if (!body.mode) {
       return NextResponse.json(
@@ -16,18 +19,9 @@ export async function PATCH(
       );
     }
 
-    const bundle = await updateLegMode(
-      id,
-      legId,
-      body.mode,
-      body.actorName || "Member"
-    );
-
+    const bundle = await updateLegMode(id, legId, body.mode, actorMemberId);
     return NextResponse.json(bundle);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update leg" },
-      { status: 400 }
-    );
+    return apiErrorResponse(err, "Failed to update leg");
   }
 }

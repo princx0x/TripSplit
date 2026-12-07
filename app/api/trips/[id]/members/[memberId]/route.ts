@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/auth/http";
+import { getSessionMemberId } from "@/lib/auth/session";
 import { updateMember } from "@/lib/store/db";
 
 export async function PATCH(
@@ -8,19 +10,18 @@ export async function PATCH(
   try {
     const { id, memberId } = await context.params;
     const body = await request.json();
+    const actorMemberId = await getSessionMemberId(id);
 
     const bundle = await updateMember(id, memberId, {
       role: body.role,
       leftAt: body.leftAt,
       joinedAt: body.joinedAt,
-      actorName: body.actorName || "Admin",
+      upiId: body.upiId,
+      actorMemberId,
     });
 
     return NextResponse.json(bundle);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update member" },
-      { status: 400 }
-    );
+    return apiErrorResponse(err, "Failed to update member");
   }
 }

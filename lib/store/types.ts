@@ -30,6 +30,9 @@ export interface MemberRecord {
   role: MemberRole;
   joinedAt: string; // YYYY-MM-DD
   leftAt: string | null;
+  upiId?: string | null;
+  passwordHash?: string | null;
+  hasPassword?: boolean;
 }
 
 export interface StopRecord {
@@ -64,6 +67,7 @@ export interface ExpenseRecord {
   selectedMemberIds: string[];
   overrideMemberIds: string[];
   splits: ExpenseSplit[];
+  createdByMemberId?: string;
   createdAt: string;
 }
 
@@ -95,6 +99,7 @@ export interface TripBundle {
   settlementPayments: SettlementPaymentRecord[];
   activityLog: ActivityLogRecord[];
   summary: TripSummary;
+  authenticatedMemberId?: string | null;
 }
 
 export interface DatabaseSchema {

@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/auth/http";
+import { getSessionMemberId } from "@/lib/auth/session";
 import {
   addStop,
   deleteStop,
@@ -13,12 +15,13 @@ export async function POST(
   try {
     const { id } = await context.params;
     const body = await request.json();
+    const actorMemberId = await getSessionMemberId(id);
 
     if (body.action === "reorder" && Array.isArray(body.orderedStopIds)) {
       const bundle = await reorderStops(
         id,
         body.orderedStopIds,
-        body.actorName || "Member"
+        actorMemberId
       );
       return NextResponse.json(bundle);
     }
@@ -38,15 +41,12 @@ export async function POST(
       stayDuration: body.stayDuration,
       notes: body.notes,
       modeFromPrev: body.modeFromPrev,
-      actorName: body.actorName || "Member",
+      actorMemberId,
     });
 
     return NextResponse.json(bundle, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update stops" },
-      { status: 400 }
-    );
+    return apiErrorResponse(err, "Failed to update stops");
   }
 }
 
@@ -57,6 +57,8 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = await request.json();
+    const actorMemberId = await getSessionMemberId(id);
+
     if (!body.stopId) {
       return NextResponse.json(
         { error: "stopId is required." },
@@ -70,15 +72,12 @@ export async function PATCH(
       departureAt: body.departureAt,
       stayDuration: body.stayDuration,
       notes: body.notes,
-      actorName: body.actorName || "Member",
+      actorMemberId,
     });
 
     return NextResponse.json(bundle);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update stop" },
-      { status: 400 }
-    );
+    return apiErrorResponse(err, "Failed to update stop");
   }
 }
 
@@ -90,7 +89,7 @@ export async function DELETE(
     const { id } = await context.params;
     const { searchParams } = new URL(request.url);
     const stopId = searchParams.get("stopId");
-    const actorName = searchParams.get("actorName") || "Member";
+    const actorMemberId = await getSessionMemberId(id);
 
     if (!stopId) {
       return NextResponse.json(
@@ -99,12 +98,9 @@ export async function DELETE(
       );
     }
 
-    const bundle = await deleteStop(id, stopId, actorName);
+    const bundle = await deleteStop(id, stopId, actorMemberId);
     return NextResponse.json(bundle);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to delete stop" },
-      { status: 400 }
-    );
+    return apiErrorResponse(err, "Failed to delete stop");
   }
 }

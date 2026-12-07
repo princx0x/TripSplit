@@ -1,11 +1,17 @@
+import { hashPassword } from "@/lib/auth/session";
 import { computeExpenseSplits } from "@/lib/money";
+import {
+  DEMO_JOIN_CODE,
+  DEMO_PASSWORD,
+  DEMO_TRIP_ID,
+} from "./constants";
 import type { DatabaseSchema, MemberRecord } from "./types";
 
-export const DEMO_TRIP_ID = "trip-rajasthan-demo";
-export const DEMO_JOIN_CODE = "DEMO123";
+export { DEMO_JOIN_CODE, DEMO_PASSWORD, DEMO_TRIP_ID };
 
 export function createDemoSeedData(): DatabaseSchema {
   const tripId = DEMO_TRIP_ID;
+  const demoHash = hashPassword(DEMO_PASSWORD);
 
   const members: MemberRecord[] = [
     {
@@ -15,6 +21,8 @@ export function createDemoSeedData(): DatabaseSchema {
       role: "admin",
       joinedAt: "2026-12-07",
       leftAt: null,
+      upiId: "aman.tripsplit@okaxis",
+      passwordHash: demoHash,
     },
     {
       id: "mem-riya",
@@ -23,6 +31,8 @@ export function createDemoSeedData(): DatabaseSchema {
       role: "member",
       joinedAt: "2026-12-07",
       leftAt: null,
+      upiId: "riya.tripsplit@okicici",
+      passwordHash: demoHash,
     },
     {
       id: "mem-karan",
@@ -31,6 +41,8 @@ export function createDemoSeedData(): DatabaseSchema {
       role: "member",
       joinedAt: "2026-12-07",
       leftAt: null,
+      upiId: "karan.tripsplit@okhdfcbank",
+      passwordHash: demoHash,
     },
     {
       id: "mem-neha",
@@ -39,6 +51,8 @@ export function createDemoSeedData(): DatabaseSchema {
       role: "member",
       joinedAt: "2026-12-10", // Day 4 late joiner
       leftAt: null,
+      upiId: null,
+      passwordHash: demoHash,
     },
   ];
 
@@ -166,6 +180,7 @@ export function createDemoSeedData(): DatabaseSchema {
       selectedMemberIds: allIds,
       overrideMemberIds: [],
       splits: hotelSplits,
+      createdByMemberId: "mem-aman",
       createdAt: "2026-12-07T09:00:00.000Z",
     },
     {
@@ -181,6 +196,7 @@ export function createDemoSeedData(): DatabaseSchema {
       selectedMemberIds: allIds,
       overrideMemberIds: [],
       splits: dinnerSplits,
+      createdByMemberId: "mem-riya",
       createdAt: "2026-12-08T21:00:00.000Z",
     },
     {
@@ -196,6 +212,7 @@ export function createDemoSeedData(): DatabaseSchema {
       selectedMemberIds: allIds,
       overrideMemberIds: [],
       splits: scooterSplits,
+      createdByMemberId: "mem-karan",
       createdAt: "2026-12-10T10:30:00.000Z",
     },
   ];

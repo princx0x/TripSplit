@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/auth/http";
+import { setSessionMemberId } from "@/lib/auth/session";
 import { createTrip, listTrips } from "@/lib/store/db";
 
 export async function GET() {
@@ -24,17 +26,26 @@ export async function POST(request: Request) {
       endDate,
       currency,
       adminName,
+      adminPassword,
       initialMode,
     } = body;
 
-    if (!name || !origin || !destination || !startDate || !endDate || !adminName) {
+    if (
+      !name ||
+      !origin ||
+      !destination ||
+      !startDate ||
+      !endDate ||
+      !adminName ||
+      !adminPassword
+    ) {
       return NextResponse.json(
-        { error: "All required trip fields must be provided." },
+        { error: "All required trip fields including admin password must be provided." },
         { status: 400 }
       );
     }
 
-    const bundle = await createTrip({
+    const { bundle, adminMemberId } = await createTrip({
       name,
       origin,
       destination,
@@ -42,14 +53,14 @@ export async function POST(request: Request) {
       endDate,
       currency: currency || "INR",
       adminName,
+      adminPassword,
       initialMode,
     });
 
+    await setSessionMemberId(bundle.trip.id, adminMemberId);
+
     return NextResponse.json(bundle, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create trip" },
-      { status: 400 }
-    );
+    return apiErrorResponse(err, "Failed to create trip");
   }
 }
