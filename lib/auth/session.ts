@@ -1,16 +1,12 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { cookies } from "next/headers";
 
 const COOKIE_NAME = "tripsplit_sessions";
-const DATA_DIR = path.join(process.cwd(), "data");
-const SECRET_FILE = path.join(DATA_DIR, ".auth-secret");
 
-let cachedSecret: string | null = null;
+let devFallbackSecret: string | null = null;
 
 function getAuthSecret(): string {
-  const envSecret = process.env.AUTH_SECRET;
+  const envSecret = process.env.AUTH_SECRET?.trim();
   if (envSecret && envSecret.length >= 32) {
     return envSecret;
   }
@@ -24,27 +20,12 @@ function getAuthSecret(): string {
   if (envSecret && envSecret.length >= 16) {
     return envSecret;
   }
-  if (cachedSecret) return cachedSecret;
 
-  try {
-    const existing = fs.readFileSync(SECRET_FILE, "utf-8").trim();
-    if (existing.length >= 32) {
-      cachedSecret = existing;
-      return existing;
-    }
-  } catch {
-    // create dev-only local secret below
+  if (!devFallbackSecret) {
+    devFallbackSecret =
+      "dev-tripsplit-ephemeral-secret-" + crypto.randomBytes(16).toString("hex");
   }
-
-  const generated = crypto.randomBytes(32).toString("hex");
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(SECRET_FILE, generated, "utf-8");
-  } catch {
-    // fallback to in-memory secret in dev/test if read-only
-  }
-  cachedSecret = generated;
-  return generated;
+  return devFallbackSecret;
 }
 
 export function hashPassword(password: string): string {

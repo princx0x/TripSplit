@@ -42,6 +42,8 @@ export function TripWorkspace({ initialBundle }: TripWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [copiedCode, setCopiedCode] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<"live" | "reconnecting">("live");
+  const [lastCheckAt, setLastCheckAt] = useState<number>(() => Date.now());
   const [statusError, setStatusError] = useState<string | null>(null);
 
   // Sign-in modal state
@@ -68,33 +70,102 @@ export function TripWorkspace({ initialBundle }: TripWorkspaceProps) {
     setAuthModalOpen(true);
   }
 
-  // Poll every 4s for multi-user collaboration across tabs/browsers
-  const refreshTrip = useCallback(async () => {
+  const refreshTrip = useCallback(async (): Promise<boolean> => {
     setSyncing(true);
     try {
       const res = await fetch(`/api/trips/${bundle.trip.id}`, {
         cache: "no-store",
       });
-      if (res.ok) {
-        const latest = (await res.json()) as TripBundle;
-        setBundle((prev) =>
-          latest.trip.version !== prev.trip.version ||
-          latest.authenticatedMemberId !== prev.authenticatedMemberId
-            ? latest
-            : prev
-        );
+      if (!res.ok) {
+        setSyncStatus("reconnecting");
+        return false;
       }
+      const latest = (await res.json()) as TripBundle;
+      setBundle((prev) =>
+        latest.trip.version !== prev.trip.version ||
+        latest.authenticatedMemberId !== prev.authenticatedMemberId
+          ? latest
+          : prev
+      );
+      setSyncStatus("live");
+      setLastCheckAt(Date.now());
+      return true;
+    } catch {
+      setSyncStatus("reconnecting");
+      return false;
     } finally {
       setSyncing(false);
     }
   }, [bundle.trip.id]);
 
+  // Smart visibility-aware version polling with exponential backoff on errors
   useEffect(() => {
-    const timer = setInterval(() => {
-      void refreshTrip();
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [refreshTrip]);
+    let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let failureCount = 0;
+    let currentVersion = bundle.trip.version;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const delay =
+        failureCount === 0
+          ? 3000
+          : Math.min(30000, 3000 * Math.pow(2, failureCount));
+      timeoutId = setTimeout(() => {
+        void checkVersion();
+      }, delay);
+    };
+
+    const checkVersion = async () => {
+      if (cancelled) return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState !== "visible"
+      ) {
+        scheduleNext();
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/trips/${bundle.trip.id}/version`, {
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error("version check failed");
+        const data = (await res.json()) as { version: number };
+        failureCount = 0;
+        setSyncStatus("live");
+        setLastCheckAt(Date.now());
+        if (data.version !== currentVersion) {
+          currentVersion = data.version;
+          await refreshTrip();
+        }
+      } catch {
+        failureCount += 1;
+        setSyncStatus("reconnecting");
+      }
+      scheduleNext();
+    };
+
+    const onFocusOrVisible = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        void checkVersion();
+      }
+    };
+
+    scheduleNext();
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+
+    return () => {
+      cancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, [bundle.trip.id, bundle.trip.version, refreshTrip]);
 
   async function handleSignIn(e: React.FormEvent) {
     e.preventDefault();
@@ -333,11 +404,21 @@ export function TripWorkspace({ initialBundle }: TripWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => void refreshTrip()}
-                title="Sync now"
-                className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-100"
+                title={`Last synced ${new Date(lastCheckAt).toLocaleTimeString()}`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
               >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    syncStatus === "live"
+                      ? "bg-emerald-500"
+                      : "bg-amber-500 animate-pulse"
+                  }`}
+                />
+                <span>{syncStatus === "live" ? "Live" : "Reconnecting…"}</span>
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                  className={`h-3 w-3 text-slate-400 ${
+                    syncing ? "animate-spin" : ""
+                  }`}
                 />
               </button>
 
