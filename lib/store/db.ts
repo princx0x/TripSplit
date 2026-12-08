@@ -11,6 +11,7 @@ import {
   type SplitType,
   type TravelMode,
 } from "@/lib/money";
+import { geocodeStopName } from "@/lib/route/geocode";
 import { rebuildLegs } from "@/lib/route/legs";
 import { todayInTimezone } from "@/lib/time";
 import { isExpenseOutsideTripWindow } from "@/lib/validation";
@@ -125,6 +126,10 @@ function mapStop(row: Record<string, unknown>): StopRecord {
     departureAt: String(row.departure_at ?? ""),
     stayDuration: String(row.stay_duration ?? ""),
     notes: String(row.notes ?? ""),
+    lat:
+      row.lat !== null && row.lat !== undefined ? Number(row.lat) : null,
+    lng:
+      row.lng !== null && row.lng !== undefined ? Number(row.lng) : null,
     version: Number(row.version ?? 1),
   };
 }
@@ -182,10 +187,36 @@ async function resolveTripId(
   return res.rows[0]?.id ?? null;
 }
 
+let schemaUpgradedPromise: Promise<void> | null = null;
+
+async function ensureSchemaUpgrades(pool: Pool): Promise<void> {
+  if (!schemaUpgradedPromise) {
+    schemaUpgradedPromise = (async () => {
+      await pool.query(`
+        alter table stops add column if not exists lat double precision;
+        alter table stops add column if not exists lng double precision;
+      `);
+      // Backfill demo stop coordinates if already seeded before map feature
+      await pool.query(`
+        update stops set lat = 28.6139, lng = 77.2090 where id = 'stop-delhi' and lat is null;
+        update stops set lat = 26.9124, lng = 75.7873 where id = 'stop-jaipur' and lat is null;
+        update stops set lat = 26.4499, lng = 74.6399 where id = 'stop-ajmer' and lat is null;
+        update stops set lat = 26.4899, lng = 74.5511 where id = 'stop-pushkar' and lat is null;
+        update stops set lat = 24.5854, lng = 73.7125 where id = 'stop-udaipur' and lat is null;
+      `);
+    })().catch((err) => {
+      schemaUpgradedPromise = null;
+      throw err;
+    });
+  }
+  return schemaUpgradedPromise;
+}
+
 async function withTransaction<T>(
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
   const pool = getPool();
+  await ensureSchemaUpgrades(pool);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -433,6 +464,7 @@ export async function getTripBundleByIdOrCode(
   authenticatedMemberId?: string | null
 ): Promise<TripBundle | null> {
   const pool = getPool();
+  await ensureSchemaUpgrades(pool);
   const tripId = await resolveTripId(pool, idOrCode);
   if (!tripId) return null;
   return buildBundle(pool, tripId, authenticatedMemberId);
@@ -482,6 +514,9 @@ export async function createTrip(input: {
     throw new Error("Admin password must be at least 4 characters.");
   }
 
+  const originCoords = await geocodeStopName(input.origin.trim());
+  const destCoords = await geocodeStopName(input.destination.trim());
+
   return withTransaction(async (client) => {
     const tripId = uid("trip");
     let joinCode = generateJoinCode();
@@ -525,10 +560,10 @@ export async function createTrip(input: {
     );
 
     await client.query(
-      `insert into stops (id, trip_id, position, name, arrival_at, departure_at, stay_duration, notes, version)
+      `insert into stops (id, trip_id, position, name, arrival_at, departure_at, stay_duration, notes, lat, lng, version)
        values
-         ($1, $2, 0, $3, $4, $5, 'Origin', 'Trip starting point', 1),
-         ($6, $2, 1, $7, $8, $9, 'Destination', 'Final destination', 1)`,
+         ($1, $2, 0, $3, $4, $5, 'Origin', 'Trip starting point', $10, $11, 1),
+         ($6, $2, 1, $7, $8, $9, 'Destination', 'Final destination', $12, $13, 1)`,
       [
         originId,
         tripId,
@@ -539,6 +574,10 @@ export async function createTrip(input: {
         cleanDest,
         `${input.endDate}T12:00`,
         `${input.endDate}T18:00`,
+        originCoords?.lat ?? null,
+        originCoords?.lng ?? null,
+        destCoords?.lat ?? null,
+        destCoords?.lng ?? null,
       ]
     );
 
@@ -771,6 +810,8 @@ export async function addStop(
     actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
+  const coords = await geocodeStopName(input.name.trim());
+
   return withTrip(tripId, async (client, trip) => {
     const actor = await requireActorMember(client, trip.id, input.actorMemberId);
     requireOpenTrip(trip);
@@ -800,6 +841,8 @@ export async function addStop(
       departureAt: input.departureAt ?? "",
       stayDuration: input.stayDuration ?? "",
       notes: input.notes ?? "",
+      lat: coords?.lat ?? null,
+      lng: coords?.lng ?? null,
       version: 1,
     };
 
@@ -810,8 +853,8 @@ export async function addStop(
     });
 
     await client.query(
-      `insert into stops (id, trip_id, position, name, arrival_at, departure_at, stay_duration, notes, version)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, 1)`,
+      `insert into stops (id, trip_id, position, name, arrival_at, departure_at, stay_duration, notes, lat, lng, version)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1)`,
       [
         newStop.id,
         trip.id,
@@ -821,6 +864,8 @@ export async function addStop(
         newStop.departureAt,
         newStop.stayDuration,
         newStop.notes,
+        newStop.lat ?? null,
+        newStop.lng ?? null,
       ]
     );
 
@@ -872,6 +917,11 @@ export async function updateStop(
     actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
+  const newCoords =
+    input.name !== undefined
+      ? await geocodeStopName(input.name.trim())
+      : undefined;
+
   return withTrip(tripId, async (client, trip) => {
     const actor = await requireActorMember(client, trip.id, input.actorMemberId);
     requireOpenTrip(trip);
@@ -900,11 +950,29 @@ export async function updateStop(
     const nextDur =
       input.stayDuration !== undefined ? input.stayDuration : stop.stayDuration;
     const nextNotes = input.notes !== undefined ? input.notes : stop.notes;
+    const nextLat =
+      newCoords !== undefined && nextName !== stop.name
+        ? newCoords?.lat ?? null
+        : stop.lat ?? null;
+    const nextLng =
+      newCoords !== undefined && nextName !== stop.name
+        ? newCoords?.lng ?? null
+        : stop.lng ?? null;
 
     await client.query(
-      `update stops set name = $1, arrival_at = $2, departure_at = $3, stay_duration = $4, notes = $5, version = version + 1
-       where id = $6 and trip_id = $7`,
-      [nextName, nextArr, nextDep, nextDur, nextNotes, stop.id, trip.id]
+      `update stops set name = $1, arrival_at = $2, departure_at = $3, stay_duration = $4, notes = $5, lat = $6, lng = $7, version = version + 1
+       where id = $8 and trip_id = $9`,
+      [
+        nextName,
+        nextArr,
+        nextDep,
+        nextDur,
+        nextNotes,
+        nextLat,
+        nextLng,
+        stop.id,
+        trip.id,
+      ]
     );
 
     const stopsRes = await client.query<Record<string, unknown>>(
@@ -1537,8 +1605,8 @@ export async function insertDemoTripInTx(client: PoolClient): Promise<void> {
 
   for (const s of seeded.stops) {
     await client.query(
-      `insert into stops (id, trip_id, position, name, arrival_at, departure_at, stay_duration, notes, version)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      `insert into stops (id, trip_id, position, name, arrival_at, departure_at, stay_duration, notes, lat, lng, version)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         s.id,
         s.tripId,
@@ -1548,6 +1616,8 @@ export async function insertDemoTripInTx(client: PoolClient): Promise<void> {
         s.departureAt,
         s.stayDuration,
         s.notes,
+        s.lat ?? null,
+        s.lng ?? null,
         s.version,
       ]
     );

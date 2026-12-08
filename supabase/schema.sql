@@ -40,6 +40,8 @@ create table if not exists stops (
   departure_at text not null default '',
   stay_duration text not null default '',
   notes text not null default '',
+  lat double precision,
+  lng double precision,
   version int not null default 1
 );
 
@@ -116,3 +118,7 @@ create table if not exists login_attempts (
   blocked_until timestamptz,
   updated_at timestamptz not null default now()
 );
+
+-- Idempotent column upgrades for existing databases
+alter table stops add column if not exists lat double precision;
+alter table stops add column if not exists lng double precision;

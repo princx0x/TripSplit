@@ -88,6 +88,7 @@ The demo trip reproduces the sample scenario from the problem statement: **Delhi
 | 4 | **Shareable WhatsApp summary & PDF export** | Copy formatted summary, open directly in WhatsApp, download `.txt`, or export a clean print-formatted PDF | Settle & Charts tab → `Copy Summary` / `WhatsApp` / `Export PDF` |
 | 5 | **Activity log** | Chronological audit trail of trip creation, joins, route edits, expense changes (old → new), admin overrides, and settlements | Group tab → `Activity Log` |
 | 6 | **Privacy-scoped Home trip list** | Home page lists only the Demo Trip plus trips the visitor has a valid session for | Home page (`/`) |
+| 7 | **Interactive Route Map** | Leaflet + OpenStreetMap route view with color-coded leg polylines, mode icons at midpoints, Nominatim geocoding, and list fallback | Route tab → `Map` |
 
 ---
 
@@ -114,6 +115,7 @@ The demo trip reproduces the sample scenario from the problem statement: **Delhi
 | Auth & Sessions | Signed HMAC-SHA256 `HttpOnly` cookies + `scrypt` per-member passwords | Enforces Admin vs. Member roles and expense ownership without third-party lock-in |
 | Validation | Zod | Strict runtime input validation on every API route |
 | Charts | Recharts | Category-wise, day-wise, and paid-vs-consumed visualizations |
+| Maps | Leaflet + OpenStreetMap + Nominatim | Free interactive route map with no API key required |
 | UPI QR | `qrcode.react` | Client-side SVG QR rendering for `upi://pay` links |
 | Testing | Vitest | Unit, property, leg-reconciliation, auth, and optional Postgres integration tests |
 | Hosting | Vercel | Serverless Next.js deployment |

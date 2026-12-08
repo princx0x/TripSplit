@@ -74,6 +74,8 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-07T07:30",
       stayDuration: "Origin",
       notes: "Morning Shatabdi Express departure from New Delhi station.",
+      lat: 28.6139,
+      lng: 77.209,
       version: 1,
     },
     {
@@ -85,6 +87,8 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-09T09:00",
       stayDuration: "2 nights",
       notes: "Amber Fort, Hawa Mahal, and Pink City dinner.",
+      lat: 26.9124,
+      lng: 75.7873,
       version: 1,
     },
     {
@@ -96,6 +100,8 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-09T15:00",
       stayDuration: "3.5 hours",
       notes: "Mid-route stop added on Day 3 for lunch & sightseeing.",
+      lat: 26.4499,
+      lng: 74.6399,
       version: 1,
     },
     {
@@ -107,6 +113,8 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-11T08:00",
       stayDuration: "2 nights",
       notes: "Neha joins on Day 4 (Dec 10). Scooter rental to Brahma Temple & sunset point.",
+      lat: 26.4899,
+      lng: 74.5511,
       version: 1,
     },
     {
@@ -118,6 +126,8 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-12T18:00",
       stayDuration: "1 night",
       notes: "Lake Pichola boat ride & final group settlement.",
+      lat: 24.5854,
+      lng: 73.7125,
       version: 1,
     },
   ];

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import {
   ArrowDown,
   ArrowUp,
@@ -8,6 +9,8 @@ import {
   Bus,
   Car,
   Footprints,
+  List,
+  Map as MapIcon,
   MapPin,
   Pencil,
   Plane,
@@ -17,6 +20,15 @@ import {
 } from "lucide-react";
 import type { TravelMode } from "@/lib/money";
 import type { MemberRecord, StopRecord, TripBundle } from "@/lib/store/types";
+
+const RouteMap = dynamic(() => import("./RouteMap"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-[380px] items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm text-slate-500">
+      Loading OpenStreetMap view...
+    </div>
+  ),
+});
 
 const TRAVEL_MODES: Array<{
   value: TravelMode;
@@ -68,6 +80,7 @@ export function RouteTab({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"list" | "map">("list");
 
   const isClosed = bundle.trip.status === "closed";
   const canEdit = Boolean(activeMember) && !isClosed;
@@ -258,26 +271,59 @@ export function RouteTab({
             {bundle.stops.map((s) => s.name).join(" → ")}
           </p>
         </div>
-        {!isClosed &&
-          (canEdit ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs">
             <button
               type="button"
-              onClick={() => setInsertingAfterIndex(bundle.stops.length - 1)}
-              className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-teal-700"
+              onClick={() => setViewMode("list")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                viewMode === "list"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              <Plus className="h-4 w-4" />
-              Add Stop
+              <List className="h-3.5 w-3.5" />
+              List
             </button>
-          ) : (
             <button
               type="button"
-              onClick={onRequireAuth}
-              className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-sm font-medium text-teal-700 hover:bg-teal-100"
+              onClick={() => setViewMode("map")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                viewMode === "map"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              Sign in to Edit Route
+              <MapIcon className="h-3.5 w-3.5" />
+              Map
             </button>
-          ))}
+          </div>
+
+          {!isClosed &&
+            (canEdit ? (
+              <button
+                type="button"
+                onClick={() => setInsertingAfterIndex(bundle.stops.length - 1)}
+                className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-teal-700"
+              >
+                <Plus className="h-4 w-4" />
+                Add Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onRequireAuth}
+                className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-sm font-medium text-teal-700 hover:bg-teal-100"
+              >
+                Sign in to Edit Route
+              </button>
+            ))}
+        </div>
       </div>
+
+      {viewMode === "map" && (
+        <RouteMap stops={bundle.stops} legs={bundle.legs} />
+      )}
 
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">

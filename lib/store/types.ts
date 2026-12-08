@@ -46,6 +46,8 @@ export interface StopRecord {
   departureAt: string;
   stayDuration: string;
   notes: string;
+  lat?: number | null;
+  lng?: number | null;
   version: number;
 }
 
