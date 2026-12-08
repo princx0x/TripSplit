@@ -3,23 +3,27 @@
 import { useMemo, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   HelpCircle,
   Lock,
+  Pencil,
   Plus,
   Receipt,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
 import {
+  checkPayerEligibility,
   evaluateMemberEligibility,
   explainExpenseCharges,
   formatCurrency,
   type ExpenseCategory,
   type SplitType,
 } from "@/lib/money";
+import { todayInTimezone } from "@/lib/time";
 import type {
   ExpenseRecord,
   MemberRecord,
@@ -49,6 +53,9 @@ export function ExpensesTab({
   onRequireAuth,
 }: ExpensesTabProps) {
   const [showForm, setShowForm] = useState(false);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [editingExpectedVersion, setEditingExpectedVersion] =
+    useState<number>(1);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [chargeFilter, setChargeFilter] = useState<
     "all" | "charged" | "excluded"
@@ -60,7 +67,7 @@ export function ExpensesTab({
   const [title, setTitle] = useState("");
   const [amountMajor, setAmountMajor] = useState("");
   const [category, setCategory] = useState<ExpenseCategory>("food");
-  const [expenseDate, setExpenseDate] = useState(bundle.trip.startDate);
+  const [expenseDate, setExpenseDate] = useState(() => todayInTimezone());
   const [paidBy, setPaidBy] = useState(
     activeMember?.id ?? bundle.members[0]?.id ?? ""
   );
@@ -76,6 +83,7 @@ export function ExpensesTab({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
 
   const isClosed = bundle.trip.status === "closed";
   const isAdmin = activeMember?.role === "admin";
@@ -100,7 +108,66 @@ export function ExpensesTab({
     });
   }, [bundle.members, expenseDate, selectedIds, overrideIds]);
 
+  const livePayerCheck = useMemo(
+    () => checkPayerEligibility(bundle.members, paidBy, expenseDate),
+    [bundle.members, paidBy, expenseDate]
+  );
+
   const includedMembers = liveEligibility.filter((e) => e.included);
+
+  function resetFormToNew() {
+    setEditingExpenseId(null);
+    setEditingExpectedVersion(1);
+    setTitle("");
+    setAmountMajor("");
+    setCategory("food");
+    setExpenseDate(todayInTimezone());
+    setPaidBy(activeMember?.id ?? bundle.members[0]?.id ?? "");
+    setSplitType("equal");
+    setIsFixedCost(false);
+    setSelectedIds(bundle.members.map((m) => m.id));
+    setOverrideIds([]);
+    setExactAmountsMajor({});
+  }
+
+  function startEditExpense(exp: ExpenseRecord) {
+    setEditingExpenseId(exp.id);
+    setEditingExpectedVersion(exp.version ?? 1);
+    setTitle(exp.title);
+    setAmountMajor((exp.amountMinor / 100).toString());
+    setCategory(exp.category);
+    setExpenseDate(exp.expenseDate);
+    setPaidBy(exp.paidBy);
+    setSplitType(exp.splitType);
+    setIsFixedCost(exp.isFixedCost);
+    setSelectedIds(exp.selectedMemberIds);
+    setOverrideIds(exp.overrideMemberIds ?? []);
+    const exactMap: Record<string, string> = {};
+    for (const s of exp.splits) {
+      exactMap[s.memberId] = (s.shareMinor / 100).toString();
+    }
+    setExactAmountsMajor(exactMap);
+    setError(null);
+    setShowForm(true);
+  }
+
+  async function refreshLatestBundle() {
+    const res = await fetch(`/api/trips/${bundle.trip.id}`, {
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const latest = (await res.json()) as TripBundle;
+      onUpdate(latest);
+      if (editingExpenseId) {
+        const refreshedExp = latest.expenses.find(
+          (x) => x.id === editingExpenseId
+        );
+        if (refreshedExp) {
+          setEditingExpectedVersion(refreshedExp.version ?? 1);
+        }
+      }
+    }
+  }
 
   function toggleMemberSelection(id: string) {
     setSelectedIds((prev) =>
@@ -118,6 +185,7 @@ export function ExpensesTab({
     e.preventDefault();
     if (!activeMember) return onRequireAuth();
     setError(null);
+    setWarnings([]);
     const parsedAmount = Number(amountMajor);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       setError("Enter a valid positive amount.");
@@ -152,10 +220,17 @@ export function ExpensesTab({
 
     setBusy(true);
     try {
+      const isEditing = Boolean(editingExpenseId);
       const res = await fetch(`/api/trips/${bundle.trip.id}/expenses`, {
-        method: "POST",
+        method: isEditing ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(isEditing
+            ? {
+                expenseId: editingExpenseId,
+                expectedVersion: editingExpectedVersion,
+              }
+            : {}),
           title: title.trim(),
           amountMinor,
           category,
@@ -170,15 +245,28 @@ export function ExpensesTab({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to add expense");
+      if (res.status === 409) {
+        await refreshLatestBundle();
+        setError(
+          data.error ||
+            "Someone else just changed this. We've refreshed it so you can review and retry."
+        );
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(
+          data.error ||
+            (isEditing ? "Failed to update expense" : "Failed to add expense")
+        );
+      }
       onUpdate(data);
-      setTitle("");
-      setAmountMajor("");
-      setOverrideIds([]);
-      setExactAmountsMajor({});
+      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+        setWarnings(data.warnings);
+      }
+      resetFormToNew();
       setShowForm(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add expense");
+      setError(err instanceof Error ? err.message : "Failed to save expense");
     } finally {
       setBusy(false);
     }
@@ -377,7 +465,15 @@ export function ExpensesTab({
           (activeMember ? (
             <button
               type="button"
-              onClick={() => setShowForm((v) => !v)}
+              onClick={() => {
+                if (showForm) {
+                  resetFormToNew();
+                  setShowForm(false);
+                } else {
+                  resetFormToNew();
+                  setShowForm(true);
+                }
+              }}
               className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-teal-700"
             >
               <Plus className="h-4 w-4" />
@@ -394,6 +490,17 @@ export function ExpensesTab({
           ))}
       </div>
 
+      {warnings.length > 0 && (
+        <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          {warnings.map((w, idx) => (
+            <p key={idx} className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              {w}
+            </p>
+          ))}
+        </div>
+      )}
+
       {error && (
         <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           <AlertCircle className="h-4 w-4 shrink-0" />
@@ -406,9 +513,17 @@ export function ExpensesTab({
           onSubmit={handleAddExpense}
           className="rounded-2xl border border-teal-200 bg-white p-5 shadow-sm space-y-4"
         >
-          <h3 className="text-base font-semibold text-slate-900">
-            New Expense
-          </h3>
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-semibold text-slate-900">
+              {editingExpenseId ? "Edit Expense" : "New Expense"}
+            </h3>
+            {!livePayerCheck.eligible && livePayerCheck.warning && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 border border-amber-200">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {livePayerCheck.warning}
+              </span>
+            )}
+          </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-600">
@@ -787,15 +902,26 @@ export function ExpensesTab({
                     </button>
                     {!isClosed &&
                       (canDelete ? (
-                        <button
-                          type="button"
-                          title="Delete expense"
-                          disabled={busy}
-                          onClick={() => handleDeleteExpense(exp.id)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            title="Edit expense"
+                            disabled={busy}
+                            onClick={() => startEditExpense(exp)}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete expense"
+                            disabled={busy}
+                            onClick={() => handleDeleteExpense(exp.id)}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       ) : (
                         <span
                           title={

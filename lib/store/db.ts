@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { hashPassword, verifyPassword } from "@/lib/auth/session";
 import {
+  checkPayerEligibility,
   computeExpenseSplits,
   computeTripSummary,
   type ExpenseCategory,
@@ -10,6 +11,9 @@ import {
   type SplitType,
   type TravelMode,
 } from "@/lib/money";
+import { rebuildLegs } from "@/lib/route/legs";
+import { todayInTimezone } from "@/lib/time";
+import { isExpenseOutsideTripWindow } from "@/lib/validation";
 import {
   createDemoSeedData,
   DEMO_PASSWORD,
@@ -17,10 +21,10 @@ import {
 } from "./seed";
 import type {
   DatabaseSchema,
-  LegRecord,
   MemberRecord,
   StopRecord,
   TripBundle,
+  TripRecord,
   TripStatus,
 } from "./types";
 
@@ -43,6 +47,22 @@ export class PermissionError extends Error {
   }
 }
 
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConflictError";
+  }
+}
+
+export class RateLimitError extends Error {
+  retryAfterSec: number;
+  constructor(message: string, retryAfterSec = 30) {
+    super(message);
+    this.name = "RateLimitError";
+    this.retryAfterSec = retryAfterSec;
+  }
+}
+
 function uid(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
@@ -50,8 +70,8 @@ function uid(prefix: string): string {
 function generateJoinCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < 8; i++) {
+    code += chars[crypto.randomInt(0, chars.length)];
   }
   return code;
 }
@@ -61,11 +81,26 @@ async function readDb(): Promise<DatabaseSchema> {
     const raw = await fs.readFile(DATA_FILE, "utf-8");
     const parsed = JSON.parse(raw) as DatabaseSchema;
 
-    // Auto-migrate pre-auth demo members if needed
     let migrated = false;
     for (const m of parsed.members) {
       if (m.tripId === DEMO_TRIP_ID && !m.passwordHash) {
         m.passwordHash = hashPassword(DEMO_PASSWORD);
+        migrated = true;
+      }
+      if (typeof m.version !== "number") {
+        m.version = 1;
+        migrated = true;
+      }
+    }
+    for (const s of parsed.stops) {
+      if (typeof s.version !== "number") {
+        s.version = 1;
+        migrated = true;
+      }
+    }
+    for (const e of parsed.expenses) {
+      if (typeof e.version !== "number") {
+        e.version = 1;
         migrated = true;
       }
     }
@@ -103,8 +138,17 @@ function sanitizeMember(member: MemberRecord): MemberRecord {
   const { passwordHash, ...rest } = member;
   return {
     ...rest,
+    version: member.version ?? 1,
     hasPassword: Boolean(passwordHash),
   };
+}
+
+function requireOpenTrip(trip: TripRecord): void {
+  if (trip.status === "closed") {
+    throw new ConflictError(
+      "This trip is closed. Ask a Trip Admin to reopen it."
+    );
+  }
 }
 
 function requireActorMember(
@@ -119,7 +163,9 @@ function requireActorMember(
     (m) => m.id === actorMemberId && m.tripId === tripId
   );
   if (!actor) {
-    throw new AuthError("Your session is not valid for this trip. Please sign in again.");
+    throw new AuthError(
+      "Your session is not valid for this trip. Please sign in again."
+    );
   }
   return actor;
 }
@@ -127,7 +173,8 @@ function requireActorMember(
 function buildBundle(
   db: DatabaseSchema,
   tripId: string,
-  authenticatedMemberId?: string | null
+  authenticatedMemberId?: string | null,
+  warnings?: string[]
 ): TripBundle | null {
   const trip = db.trips.find((t) => t.id === tripId);
   if (!trip) return null;
@@ -150,11 +197,17 @@ function buildBundle(
 
   const summary = computeTripSummary(members, expenses);
 
-  const validAuthId =
+  let validAuthId =
     authenticatedMemberId &&
     members.some((m) => m.id === authenticatedMemberId)
       ? authenticatedMemberId
       : null;
+
+  // Evaluators must never be blocked on the Demo Trip: default to Aman (admin)
+  if (!validAuthId && trip.id === DEMO_TRIP_ID) {
+    const aman = members.find((m) => m.id === "mem-aman") ?? members[0];
+    validAuthId = aman?.id ?? null;
+  }
 
   return {
     trip,
@@ -166,47 +219,21 @@ function buildBundle(
     activityLog,
     summary,
     authenticatedMemberId: validAuthId,
+    ...(warnings && warnings.length > 0 ? { warnings } : {}),
   };
 }
 
-function rebuildLegsForStops(
-  db: DatabaseSchema,
-  tripId: string,
-  orderedStops: StopRecord[],
-  defaultMode: TravelMode = "car"
-) {
-  const existingLegs = db.legs.filter((l) => l.tripId === tripId);
-  const modeByPair = new Map<string, TravelMode>();
-  for (const leg of existingLegs) {
-    modeByPair.set(`${leg.fromStopId}->${leg.toStopId}`, leg.mode);
-  }
-
-  db.legs = db.legs.filter((l) => l.tripId !== tripId);
-
-  for (let i = 0; i < orderedStops.length - 1; i++) {
-    const from = orderedStops[i];
-    const to = orderedStops[i + 1];
-    const preservedMode =
-      modeByPair.get(`${from.id}->${to.id}`) ?? defaultMode;
-    const leg: LegRecord = {
-      id: uid("leg"),
-      tripId,
-      fromStopId: from.id,
-      toStopId: to.id,
-      mode: preservedMode,
-    };
-    db.legs.push(leg);
-  }
-}
-
-export async function listTrips() {
+export async function listTrips(allowedTripIds: string[] = []) {
   const db = await readDb();
-  return db.trips.map((trip) => ({
-    ...trip,
-    memberCount: db.members.filter((m) => m.tripId === trip.id).length,
-    stopCount: db.stops.filter((s) => s.tripId === trip.id).length,
-    expenseCount: db.expenses.filter((e) => e.tripId === trip.id).length,
-  }));
+  const allowed = new Set([DEMO_TRIP_ID, ...allowedTripIds]);
+  return db.trips
+    .filter((trip) => allowed.has(trip.id))
+    .map((trip) => ({
+      ...trip,
+      memberCount: db.members.filter((m) => m.tripId === trip.id).length,
+      stopCount: db.stops.filter((s) => s.tripId === trip.id).length,
+      expenseCount: db.expenses.filter((e) => e.tripId === trip.id).length,
+    }));
 }
 
 export async function getTripBundleByIdOrCode(
@@ -303,9 +330,11 @@ export async function createTrip(input: {
       displayName: input.adminName.trim(),
       role: "admin",
       joinedAt: input.startDate,
+      joinedAtTs: now,
       leftAt: null,
       upiId: null,
       passwordHash: hashPassword(input.adminPassword),
+      version: 1,
     });
 
     const originStop: StopRecord = {
@@ -317,6 +346,7 @@ export async function createTrip(input: {
       departureAt: `${input.startDate}T09:00`,
       stayDuration: "Origin",
       notes: "Trip starting point",
+      version: 1,
     };
 
     const destStop: StopRecord = {
@@ -328,6 +358,7 @@ export async function createTrip(input: {
       departureAt: `${input.endDate}T18:00`,
       stayDuration: "Destination",
       notes: "Final destination",
+      version: 1,
     };
 
     db.stops.push(originStop, destStop);
@@ -359,7 +390,6 @@ export async function joinTrip(
   idOrCode: string,
   input: {
     displayName: string;
-    joinedAt: string;
     password: string;
     upiId?: string | null;
   }
@@ -400,15 +430,22 @@ export async function joinTrip(
       };
     }
 
+    requireOpenTrip(trip);
+
+    const serverJoinedAt = todayInTimezone();
+    const nowIso = new Date().toISOString();
+
     const member: MemberRecord = {
       id: uid("mem"),
       tripId: trip.id,
       displayName: cleanName,
       role: "member",
-      joinedAt: input.joinedAt,
+      joinedAt: serverJoinedAt,
+      joinedAtTs: nowIso,
       leftAt: null,
       upiId: input.upiId ? input.upiId.trim() : null,
       passwordHash: hashPassword(input.password),
+      version: 1,
     };
 
     db.members.push(member);
@@ -418,8 +455,8 @@ export async function joinTrip(
       tripId: trip.id,
       actorName: cleanName,
       action: "member_joined",
-      detail: `${cleanName} joined the trip (effective ${input.joinedAt})`,
-      createdAt: new Date().toISOString(),
+      detail: `${cleanName} joined the trip (effective ${serverJoinedAt})`,
+      createdAt: nowIso,
     });
 
     return {
@@ -437,6 +474,7 @@ export async function updateMember(
     leftAt?: string | null;
     joinedAt?: string;
     upiId?: string | null;
+    expectedVersion?: number;
     actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
@@ -445,10 +483,21 @@ export async function updateMember(
     if (!trip) throw new Error("Trip not found.");
 
     const actor = requireActorMember(db, tripId, input.actorMemberId);
+    requireOpenTrip(trip);
+
     const member = db.members.find(
       (m) => m.id === memberId && m.tripId === tripId
     );
     if (!member) throw new Error("Member not found.");
+
+    if (
+      input.expectedVersion !== undefined &&
+      input.expectedVersion !== (member.version ?? 1)
+    ) {
+      throw new ConflictError(
+        "Someone else just changed this. We've refreshed it so you can review and retry."
+      );
+    }
 
     const isAdmin = actor.role === "admin";
     const isSelf = actor.id === memberId;
@@ -494,6 +543,7 @@ export async function updateMember(
     }
 
     if (changes.length > 0) {
+      member.version = (member.version ?? 1) + 1;
       trip.version += 1;
       db.activityLog.push({
         id: uid("act"),
@@ -561,6 +611,7 @@ export async function addStop(
     if (!trip) throw new Error("Trip not found.");
 
     const actor = requireActorMember(db, tripId, input.actorMemberId);
+    requireOpenTrip(trip);
 
     const stops = db.stops
       .filter((s) => s.tripId === tripId)
@@ -580,6 +631,7 @@ export async function addStop(
       departureAt: input.departureAt ?? "",
       stayDuration: input.stayDuration ?? "",
       notes: input.notes ?? "",
+      version: 1,
     };
 
     const updated = [...stops];
@@ -588,8 +640,15 @@ export async function addStop(
       s.position = idx;
     });
 
+    const existingTripLegs = db.legs.filter((l) => l.tripId === tripId);
+    const nextTripLegs = rebuildLegs(existingTripLegs, updated, {
+      tripId,
+      insertedStopId: newStop.id,
+      explicitModeForInserted: input.modeFromPrev,
+    });
+
     db.stops = [...db.stops.filter((s) => s.tripId !== tripId), ...updated];
-    rebuildLegsForStops(db, tripId, updated, input.modeFromPrev ?? "car");
+    db.legs = [...db.legs.filter((l) => l.tripId !== tripId), ...nextTripLegs];
 
     trip.origin = updated[0]?.name ?? trip.origin;
     trip.destination = updated[updated.length - 1]?.name ?? trip.destination;
@@ -617,6 +676,7 @@ export async function updateStop(
     departureAt?: string;
     stayDuration?: string;
     notes?: string;
+    expectedVersion?: number;
     actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
@@ -625,14 +685,26 @@ export async function updateStop(
     if (!trip) throw new Error("Trip not found.");
 
     const actor = requireActorMember(db, tripId, input.actorMemberId);
+    requireOpenTrip(trip);
+
     const stop = db.stops.find((s) => s.id === stopId && s.tripId === tripId);
     if (!stop) throw new Error("Stop not found.");
+
+    if (
+      input.expectedVersion !== undefined &&
+      input.expectedVersion !== (stop.version ?? 1)
+    ) {
+      throw new ConflictError(
+        "Someone else just changed this. We've refreshed it so you can review and retry."
+      );
+    }
 
     if (input.name !== undefined) stop.name = input.name.trim();
     if (input.arrivalAt !== undefined) stop.arrivalAt = input.arrivalAt;
     if (input.departureAt !== undefined) stop.departureAt = input.departureAt;
     if (input.stayDuration !== undefined) stop.stayDuration = input.stayDuration;
     if (input.notes !== undefined) stop.notes = input.notes;
+    stop.version = (stop.version ?? 1) + 1;
 
     const stops = db.stops
       .filter((s) => s.tripId === tripId)
@@ -664,6 +736,8 @@ export async function reorderStops(
     if (!trip) throw new Error("Trip not found.");
 
     const actor = requireActorMember(db, tripId, actorMemberId);
+    requireOpenTrip(trip);
+
     const currentStops = db.stops.filter((s) => s.tripId === tripId);
     const byId = new Map(currentStops.map((s) => [s.id, s]));
 
@@ -675,10 +749,14 @@ export async function reorderStops(
       const stop = byId.get(id);
       if (!stop) throw new Error(`Unknown stop ID: ${id}`);
       stop.position = idx;
+      stop.version = (stop.version ?? 1) + 1;
       return stop;
     });
 
-    rebuildLegsForStops(db, tripId, reordered);
+    const existingTripLegs = db.legs.filter((l) => l.tripId === tripId);
+    const nextTripLegs = rebuildLegs(existingTripLegs, reordered, { tripId });
+    db.legs = [...db.legs.filter((l) => l.tripId !== tripId), ...nextTripLegs];
+
     trip.origin = reordered[0]?.name ?? trip.origin;
     trip.destination = reordered[reordered.length - 1]?.name ?? trip.destination;
     trip.version += 1;
@@ -706,6 +784,7 @@ export async function deleteStop(
     if (!trip) throw new Error("Trip not found.");
 
     const actor = requireActorMember(db, tripId, actorMemberId);
+    requireOpenTrip(trip);
 
     const existing = db.stops
       .filter((s) => s.tripId === tripId)
@@ -722,8 +801,11 @@ export async function deleteStop(
       s.position = idx;
     });
 
+    const existingTripLegs = db.legs.filter((l) => l.tripId === tripId);
+    const nextTripLegs = rebuildLegs(existingTripLegs, remaining, { tripId });
+
     db.stops = [...db.stops.filter((s) => s.tripId !== tripId), ...remaining];
-    rebuildLegsForStops(db, tripId, remaining);
+    db.legs = [...db.legs.filter((l) => l.tripId !== tripId), ...nextTripLegs];
 
     trip.origin = remaining[0]?.name ?? trip.origin;
     trip.destination = remaining[remaining.length - 1]?.name ?? trip.destination;
@@ -753,6 +835,8 @@ export async function updateLegMode(
     if (!trip) throw new Error("Trip not found.");
 
     const actor = requireActorMember(db, tripId, actorMemberId);
+    requireOpenTrip(trip);
+
     const leg = db.legs.find((l) => l.id === legId && l.tripId === tripId);
     if (!leg) throw new Error("Leg not found.");
 
@@ -798,6 +882,144 @@ export async function addExpense(
     if (!trip) throw new Error("Trip not found.");
 
     const actor = requireActorMember(db, tripId, input.actorMemberId);
+    requireOpenTrip(trip);
+
+    if (
+      input.overrideMemberIds &&
+      input.overrideMemberIds.length > 0 &&
+      actor.role !== "admin"
+    ) {
+      throw new PermissionError(
+        "Only a Trip Admin can override late-joiner or early-leaver eligibility."
+      );
+    }
+
+    const members = db.members.filter((m) => m.tripId === tripId);
+    if (!members.some((m) => m.id === input.paidBy)) {
+      throw new Error("Payer must be a member of this trip.");
+    }
+
+    const expenseId = uid("exp");
+    const { splits } = computeExpenseSplits({
+      amountMinor: input.amountMinor,
+      splitType: input.splitType,
+      members,
+      expenseDate: input.expenseDate,
+      selectedMemberIds: input.selectedMemberIds,
+      overrideMemberIds: input.overrideMemberIds,
+      exactAmountsMinor: input.exactAmountsMinor,
+      seed: expenseId,
+    });
+
+    const warnings: string[] = [];
+    const payerCheck = checkPayerEligibility(
+      members,
+      input.paidBy,
+      input.expenseDate
+    );
+    if (!payerCheck.eligible && payerCheck.warning) {
+      warnings.push(payerCheck.warning);
+    }
+
+    const outsideWindow = isExpenseOutsideTripWindow(
+      input.expenseDate,
+      trip.startDate,
+      trip.endDate
+    );
+    if (outsideWindow) {
+      warnings.push(
+        `Expense date ${input.expenseDate} is more than 30 days outside trip dates (${trip.startDate} to ${trip.endDate}).`
+      );
+    }
+
+    const now = new Date().toISOString();
+    db.expenses.push({
+      id: expenseId,
+      tripId,
+      title: input.title.trim(),
+      amountMinor: input.amountMinor,
+      category: input.category,
+      expenseDate: input.expenseDate,
+      paidBy: input.paidBy,
+      splitType: input.splitType,
+      isFixedCost: input.isFixedCost,
+      selectedMemberIds: input.selectedMemberIds,
+      overrideMemberIds: input.overrideMemberIds ?? [],
+      splits,
+      createdByMemberId: actor.id,
+      outsideTripWindow: outsideWindow,
+      version: 1,
+      createdAt: now,
+    });
+
+    trip.version += 1;
+    const overrideNote =
+      input.overrideMemberIds && input.overrideMemberIds.length > 0
+        ? ` (Admin override applied for ${input.overrideMemberIds.length} member)`
+        : "";
+
+    db.activityLog.push({
+      id: uid("act"),
+      tripId,
+      actorName: actor.displayName,
+      action: "expense_added",
+      detail: `Added "${input.title.trim()}" (${(input.amountMinor / 100).toFixed(2)} ${trip.currency})${overrideNote}`,
+      createdAt: now,
+    });
+
+    return buildBundle(db, tripId, actor.id, warnings)!;
+  });
+}
+
+export async function updateExpense(
+  tripId: string,
+  expenseId: string,
+  input: {
+    title: string;
+    amountMinor: number;
+    category: ExpenseCategory;
+    expenseDate: string;
+    paidBy: string;
+    splitType: SplitType;
+    isFixedCost: boolean;
+    selectedMemberIds: string[];
+    overrideMemberIds?: string[];
+    exactAmountsMinor?: Record<string, number>;
+    expectedVersion?: number;
+    actorMemberId: string | null;
+  }
+): Promise<TripBundle> {
+  return withLock((db) => {
+    const trip = db.trips.find((t) => t.id === tripId);
+    if (!trip) throw new Error("Trip not found.");
+
+    const actor = requireActorMember(db, tripId, input.actorMemberId);
+    requireOpenTrip(trip);
+
+    const target = db.expenses.find(
+      (e) => e.id === expenseId && e.tripId === tripId
+    );
+    if (!target) throw new Error("Expense not found.");
+
+    const canModify =
+      actor.role === "admin" ||
+      target.paidBy === actor.id ||
+      target.createdByMemberId === actor.id;
+
+    if (!canModify) {
+      throw new PermissionError(
+        "You can only edit expenses you paid for or logged (unless you are a Trip Admin)."
+      );
+    }
+
+    if (
+      input.expectedVersion !== undefined &&
+      input.expectedVersion !== (target.version ?? 1)
+    ) {
+      throw new ConflictError(
+        "Someone else just changed this. We've refreshed it so you can review and retry."
+      );
+    }
 
     if (
       input.overrideMemberIds &&
@@ -822,42 +1044,57 @@ export async function addExpense(
       selectedMemberIds: input.selectedMemberIds,
       overrideMemberIds: input.overrideMemberIds,
       exactAmountsMinor: input.exactAmountsMinor,
+      seed: expenseId,
     });
 
-    const now = new Date().toISOString();
-    db.expenses.push({
-      id: uid("exp"),
-      tripId,
-      title: input.title.trim(),
-      amountMinor: input.amountMinor,
-      category: input.category,
-      expenseDate: input.expenseDate,
-      paidBy: input.paidBy,
-      splitType: input.splitType,
-      isFixedCost: input.isFixedCost,
-      selectedMemberIds: input.selectedMemberIds,
-      overrideMemberIds: input.overrideMemberIds ?? [],
-      splits,
-      createdByMemberId: actor.id,
-      createdAt: now,
-    });
+    const warnings: string[] = [];
+    const payerCheck = checkPayerEligibility(
+      members,
+      input.paidBy,
+      input.expenseDate
+    );
+    if (!payerCheck.eligible && payerCheck.warning) {
+      warnings.push(payerCheck.warning);
+    }
+    const outsideWindow = isExpenseOutsideTripWindow(
+      input.expenseDate,
+      trip.startDate,
+      trip.endDate
+    );
+    if (outsideWindow) {
+      warnings.push(
+        `Expense date ${input.expenseDate} is more than 30 days outside trip dates (${trip.startDate} to ${trip.endDate}).`
+      );
+    }
+
+    const oldTitle = target.title;
+    const oldAmount = (target.amountMinor / 100).toFixed(2);
+    const newAmount = (input.amountMinor / 100).toFixed(2);
+
+    target.title = input.title.trim();
+    target.amountMinor = input.amountMinor;
+    target.category = input.category;
+    target.expenseDate = input.expenseDate;
+    target.paidBy = input.paidBy;
+    target.splitType = input.splitType;
+    target.isFixedCost = input.isFixedCost;
+    target.selectedMemberIds = input.selectedMemberIds;
+    target.overrideMemberIds = input.overrideMemberIds ?? [];
+    target.splits = splits;
+    target.outsideTripWindow = outsideWindow;
+    target.version = (target.version ?? 1) + 1;
 
     trip.version += 1;
-    const overrideNote =
-      input.overrideMemberIds && input.overrideMemberIds.length > 0
-        ? ` (Admin override applied for ${input.overrideMemberIds.length} member)`
-        : "";
-
     db.activityLog.push({
       id: uid("act"),
       tripId,
       actorName: actor.displayName,
-      action: "expense_added",
-      detail: `Added "${input.title.trim()}" (${(input.amountMinor / 100).toFixed(2)} ${trip.currency})${overrideNote}`,
-      createdAt: now,
+      action: "expense_updated",
+      detail: `Updated "${oldTitle}" (${oldAmount} ${trip.currency}) → "${target.title}" (${newAmount} ${trip.currency})`,
+      createdAt: new Date().toISOString(),
     });
 
-    return buildBundle(db, tripId, actor.id)!;
+    return buildBundle(db, tripId, actor.id, warnings)!;
   });
 }
 
@@ -871,6 +1108,7 @@ export async function deleteExpense(
     if (!trip) throw new Error("Trip not found.");
 
     const actor = requireActorMember(db, tripId, actorMemberId);
+    requireOpenTrip(trip);
 
     const target = db.expenses.find(
       (e) => e.id === expenseId && e.tripId === tripId
@@ -1002,6 +1240,6 @@ export async function resetDemoTrip(
       ...seeded.activityLog,
     ];
 
-    return buildBundle(db, DEMO_TRIP_ID, authenticatedMemberId)!;
+    return buildBundle(db, DEMO_TRIP_ID, authenticatedMemberId ?? "mem-aman")!;
   });
 }

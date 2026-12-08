@@ -28,11 +28,13 @@ export interface MemberRecord {
   tripId: string;
   displayName: string;
   role: MemberRole;
-  joinedAt: string; // YYYY-MM-DD
+  joinedAt: string; // YYYY-MM-DD (trip-local date)
+  joinedAtTs?: string | null; // ISO timestamp for audit
   leftAt: string | null;
   upiId?: string | null;
   passwordHash?: string | null;
   hasPassword?: boolean;
+  version: number;
 }
 
 export interface StopRecord {
@@ -44,6 +46,7 @@ export interface StopRecord {
   departureAt: string;
   stayDuration: string;
   notes: string;
+  version: number;
 }
 
 export interface LegRecord {
@@ -68,6 +71,8 @@ export interface ExpenseRecord {
   overrideMemberIds: string[];
   splits: ExpenseSplit[];
   createdByMemberId?: string;
+  outsideTripWindow?: boolean;
+  version: number;
   createdAt: string;
 }
 
@@ -100,6 +105,7 @@ export interface TripBundle {
   activityLog: ActivityLogRecord[];
   summary: TripSummary;
   authenticatedMemberId?: string | null;
+  warnings?: string[];
 }
 
 export interface DatabaseSchema {

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { apiErrorResponse } from "@/lib/auth/http";
-import { getSessionMemberId } from "@/lib/auth/session";
-import { addExpense, deleteExpense } from "@/lib/store/db";
+import { apiErrorResponse, getEffectiveActorMemberId } from "@/lib/auth/http";
+import { addExpense, deleteExpense, updateExpense } from "@/lib/store/db";
+import { expenseBodySchema, updateExpenseSchema } from "@/lib/validation";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(
   request: Request,
@@ -9,19 +11,20 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    const body = await request.json();
-    const actorMemberId = await getSessionMemberId(id);
+    const raw = await request.json();
+    const body = expenseBodySchema.parse(raw);
+    const actorMemberId = await getEffectiveActorMemberId(id);
 
     const bundle = await addExpense(id, {
       title: body.title,
-      amountMinor: Number(body.amountMinor),
-      category: body.category || "other",
+      amountMinor: body.amountMinor,
+      category: body.category,
       expenseDate: body.expenseDate,
       paidBy: body.paidBy,
-      splitType: body.splitType || "equal",
-      isFixedCost: Boolean(body.isFixedCost),
-      selectedMemberIds: body.selectedMemberIds || [],
-      overrideMemberIds: body.overrideMemberIds || [],
+      splitType: body.splitType,
+      isFixedCost: body.isFixedCost,
+      selectedMemberIds: body.selectedMemberIds,
+      overrideMemberIds: body.overrideMemberIds,
       exactAmountsMinor: body.exactAmountsMinor,
       actorMemberId,
     });
@@ -29,6 +32,37 @@ export async function POST(
     return NextResponse.json(bundle, { status: 201 });
   } catch (err) {
     return apiErrorResponse(err, "Failed to add expense");
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const raw = await request.json();
+    const body = updateExpenseSchema.parse(raw);
+    const actorMemberId = await getEffectiveActorMemberId(id);
+
+    const bundle = await updateExpense(id, body.expenseId, {
+      title: body.title,
+      amountMinor: body.amountMinor,
+      category: body.category,
+      expenseDate: body.expenseDate,
+      paidBy: body.paidBy,
+      splitType: body.splitType,
+      isFixedCost: body.isFixedCost,
+      selectedMemberIds: body.selectedMemberIds,
+      overrideMemberIds: body.overrideMemberIds,
+      exactAmountsMinor: body.exactAmountsMinor,
+      expectedVersion: body.expectedVersion,
+      actorMemberId,
+    });
+
+    return NextResponse.json(bundle);
+  } catch (err) {
+    return apiErrorResponse(err, "Failed to update expense");
   }
 }
 
@@ -40,7 +74,7 @@ export async function DELETE(
     const { id } = await context.params;
     const { searchParams } = new URL(request.url);
     const expenseId = searchParams.get("expenseId");
-    const actorMemberId = await getSessionMemberId(id);
+    const actorMemberId = await getEffectiveActorMemberId(id);
 
     if (!expenseId) {
       return NextResponse.json(

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { apiErrorResponse } from "@/lib/auth/http";
-import { getSessionMemberId } from "@/lib/auth/session";
+import { apiErrorResponse, getEffectiveActorMemberId } from "@/lib/auth/http";
 import { updateLegMode } from "@/lib/store/db";
+import { updateLegSchema } from "@/lib/validation";
+
+export const dynamic = "force-dynamic";
 
 export async function PATCH(
   request: Request,
@@ -9,15 +11,9 @@ export async function PATCH(
 ) {
   try {
     const { id, legId } = await context.params;
-    const body = await request.json();
-    const actorMemberId = await getSessionMemberId(id);
-
-    if (!body.mode) {
-      return NextResponse.json(
-        { error: "Travel mode is required." },
-        { status: 400 }
-      );
-    }
+    const raw = await request.json();
+    const body = updateLegSchema.parse(raw);
+    const actorMemberId = await getEffectiveActorMemberId(id);
 
     const bundle = await updateLegMode(id, legId, body.mode, actorMemberId);
     return NextResponse.json(bundle);

@@ -32,7 +32,7 @@ export function MembersTab({
   const [newName, setNewName] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showNewPass, setShowNewPass] = useState(false);
-  const [newJoinDate, setNewJoinDate] = useState(bundle.trip.startDate);
+  const [joinedDates, setJoinedDates] = useState<Record<string, string>>({});
   const [leaveDates, setLeaveDates] = useState<Record<string, string>>({});
   const [upiInputs, setUpiInputs] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState(false);
@@ -41,6 +41,15 @@ export function MembersTab({
 
   const isAdmin = activeMember?.role === "admin";
   const isClosed = bundle.trip.status === "closed";
+
+  async function refreshLatestBundle() {
+    const res = await fetch(`/api/trips/${bundle.trip.id}`, {
+      cache: "no-store",
+    });
+    if (res.ok) {
+      onUpdate((await res.json()) as TripBundle);
+    }
+  }
 
   const inviteUrl =
     typeof window !== "undefined"
@@ -71,7 +80,6 @@ export function MembersTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           displayName: newName.trim(),
-          joinedAt: newJoinDate,
           password: newPassword,
         }),
       });
@@ -87,7 +95,11 @@ export function MembersTab({
     }
   }
 
-  async function handleMarkLeft(member: MemberRecord, leftAt: string | null) {
+  async function patchMember(
+    member: MemberRecord,
+    payload: Record<string, unknown>,
+    fallbackMsg: string
+  ) {
     if (!activeMember) return onRequestSignIn();
     setBusy(true);
     setError(null);
@@ -98,69 +110,45 @@ export function MembersTab({
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            leftAt,
+            ...payload,
+            expectedVersion: member.version ?? 1,
           }),
         }
       );
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to update member");
+      if (res.status === 409) {
+        await refreshLatestBundle();
+        setError(
+          data.error ||
+            "Someone else just changed this. We've refreshed it so you can review and retry."
+        );
+        return;
+      }
+      if (!res.ok) throw new Error(data.error || fallbackMsg);
       onUpdate(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update member");
+      setError(err instanceof Error ? err.message : fallbackMsg);
     } finally {
       setBusy(false);
     }
   }
 
+  async function handleMarkLeft(member: MemberRecord, leftAt: string | null) {
+    await patchMember(member, { leftAt }, "Failed to update member");
+  }
+
+  async function handleUpdateJoinedAt(member: MemberRecord, joinedAt: string) {
+    await patchMember(member, { joinedAt }, "Failed to update join date");
+  }
+
   async function handleRoleChange(member: MemberRecord, role: MemberRole) {
-    if (!activeMember) return onRequestSignIn();
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/trips/${bundle.trip.id}/members/${member.id}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            role,
-          }),
-        }
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to update role");
-      onUpdate(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update role");
-    } finally {
-      setBusy(false);
-    }
+    await patchMember(member, { role }, "Failed to update role");
   }
 
   async function handleSaveUpi(member: MemberRecord) {
     if (!activeMember) return onRequestSignIn(member.id);
     const val = (upiInputs[member.id] ?? member.upiId ?? "").trim();
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/trips/${bundle.trip.id}/members/${member.id}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            upiId: val || null,
-          }),
-        }
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save UPI ID");
-      onUpdate(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save UPI ID");
-    } finally {
-      setBusy(false);
-    }
+    await patchMember(member, { upiId: val || null }, "Failed to save UPI ID");
   }
 
   return (
@@ -202,11 +190,12 @@ export function MembersTab({
         {!isClosed && (
           <form
             onSubmit={handleAddMember}
-            className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4"
+            className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-3"
           >
             <input
               type="text"
               required
+              maxLength={80}
               placeholder="New member name..."
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
@@ -234,13 +223,6 @@ export function MembersTab({
                 )}
               </button>
             </div>
-            <input
-              type="date"
-              required
-              value={newJoinDate}
-              onChange={(e) => setNewJoinDate(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
-            />
             <button
               type="submit"
               disabled={busy}
@@ -347,6 +329,40 @@ export function MembersTab({
 
                   {isAdmin && !isClosed && (
                     <>
+                      <div
+                        className="flex items-center gap-1"
+                        title="Admin: adjust join date to simulate late joiners or fix history"
+                      >
+                        <span className="text-[11px] font-medium text-slate-500">
+                          Joined:
+                        </span>
+                        <input
+                          type="date"
+                          aria-label={`Join date for ${m.displayName}`}
+                          value={joinedDates[m.id] ?? m.joinedAt}
+                          onChange={(e) =>
+                            setJoinedDates((prev) => ({
+                              ...prev,
+                              [m.id]: e.target.value,
+                            }))
+                          }
+                          className="rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            handleUpdateJoinedAt(
+                              m,
+                              joinedDates[m.id] ?? m.joinedAt
+                            )
+                          }
+                          className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                        >
+                          Set Join
+                        </button>
+                      </div>
+
                       <select
                         aria-label={`Role for ${m.displayName}`}
                         value={m.role}

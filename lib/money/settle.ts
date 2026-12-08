@@ -18,6 +18,8 @@ const ALL_CATEGORIES: ExpenseCategory[] = [
   "other",
 ];
 
+const EXACT_SUBSET_LIMIT = 14;
+
 /**
  * Computes paid, consumed, and net minor-unit balances for every member.
  * Positive netMinor => group owes this member.
@@ -58,19 +60,17 @@ export function computeMemberBalances(
   });
 }
 
-/**
- * Greedy debt simplification matching largest debtor with largest creditor.
- * Collapses circular debts and produces at most (n - 1) transfers.
- */
-export function simplifyDebts(balances: MemberBalance[]): SettlementTransfer[] {
+function greedySettle(
+  group: Array<{ memberId: string; netMinor: number }>
+): SettlementTransfer[] {
   const creditors: Array<{ memberId: string; amount: number }> = [];
   const debtors: Array<{ memberId: string; amount: number }> = [];
 
-  for (const b of balances) {
-    if (b.netMinor > 0) {
-      creditors.push({ memberId: b.memberId, amount: b.netMinor });
-    } else if (b.netMinor < 0) {
-      debtors.push({ memberId: b.memberId, amount: -b.netMinor });
+  for (const item of group) {
+    if (item.netMinor > 0) {
+      creditors.push({ memberId: item.memberId, amount: item.netMinor });
+    } else if (item.netMinor < 0) {
+      debtors.push({ memberId: item.memberId, amount: -item.netMinor });
     }
   }
 
@@ -107,6 +107,93 @@ export function simplifyDebts(balances: MemberBalance[]): SettlementTransfer[] {
 }
 
 /**
+ * Optimal debt simplification:
+ * - Filters out zero balances.
+ * - For <= 14 non-zero members, uses bitmask DP to maximize disjoint
+ *   zero-sum subsets, producing the exact mathematical minimum number
+ *   of transfers (nonZeroCount - maxGroups).
+ * - Above 14 non-zero members, falls back to largest-debtor/largest-creditor greedy matching.
+ */
+export function simplifyDebts(balances: MemberBalance[]): SettlementTransfer[] {
+  const nonZero = balances
+    .filter((b) => b.netMinor !== 0)
+    .map((b) => ({ memberId: b.memberId, netMinor: b.netMinor }))
+    .sort((a, b) => a.memberId.localeCompare(b.memberId));
+
+  const n = nonZero.length;
+  if (n === 0) return [];
+
+  if (n > EXACT_SUBSET_LIMIT) {
+    return greedySettle(nonZero);
+  }
+
+  const totalMasks = 1 << n;
+  const subsetSum = new Int32Array(totalMasks);
+  // Note: for amounts larger than 32-bit signed ints, use Float64Array (exact up to 2^53)
+  const exactSum = new Float64Array(totalMasks);
+  for (let mask = 1; mask < totalMasks; mask++) {
+    const lsb = mask & -mask;
+    const bit = Math.clz32(lsb) ^ 31;
+    exactSum[mask] = exactSum[mask ^ lsb] + nonZero[bit].netMinor;
+  }
+  void subsetSum;
+
+  const dp = new Int16Array(totalMasks);
+  dp.fill(-1);
+  dp[0] = 0;
+
+  const choice = new Int32Array(totalMasks);
+
+  for (let mask = 1; mask < totalMasks; mask++) {
+    if (exactSum[mask] !== 0) continue;
+
+    const lsb = mask & -mask;
+    const rest = mask ^ lsb;
+    let s = rest;
+    while (true) {
+      const sub = s | lsb;
+      if (exactSum[sub] === 0) {
+        const rem = mask ^ sub;
+        if (dp[rem] >= 0 && dp[rem] + 1 > dp[mask]) {
+          dp[mask] = dp[rem] + 1;
+          choice[mask] = sub;
+        }
+      }
+      if (s === 0) break;
+      s = (s - 1) & rest;
+    }
+  }
+
+  const fullMask = totalMasks - 1;
+  if (dp[fullMask] <= 0) {
+    return greedySettle(nonZero);
+  }
+
+  const transfers: SettlementTransfer[] = [];
+  let cur = fullMask;
+  while (cur !== 0) {
+    const sub = choice[cur] || cur;
+    const group: Array<{ memberId: string; netMinor: number }> = [];
+    for (let i = 0; i < n; i++) {
+      if ((sub & (1 << i)) !== 0) {
+        group.push(nonZero[i]);
+      }
+    }
+    transfers.push(...greedySettle(group));
+    cur ^= sub;
+  }
+
+  transfers.sort(
+    (a, b) =>
+      b.amountMinor - a.amountMinor ||
+      a.fromMemberId.localeCompare(b.fromMemberId) ||
+      a.toMemberId.localeCompare(b.toMemberId)
+  );
+
+  return transfers;
+}
+
+/**
  * Aggregates full end-of-trip analytics and settlement plan.
  */
 export function computeTripSummary(
@@ -117,7 +204,10 @@ export function computeTripSummary(
   const settlements = simplifyDebts(balances);
 
   let totalMinor = 0;
-  const catMap = new Map<ExpenseCategory, { amountMinor: number; count: number }>();
+  const catMap = new Map<
+    ExpenseCategory,
+    { amountMinor: number; count: number }
+  >();
   for (const c of ALL_CATEGORIES) {
     catMap.set(c, { amountMinor: 0, count: 0 });
   }

@@ -1,12 +1,18 @@
 import { NextResponse } from "next/server";
-import { apiErrorResponse } from "@/lib/auth/http";
-import { getSessionMemberId } from "@/lib/auth/session";
+import { apiErrorResponse, getEffectiveActorMemberId } from "@/lib/auth/http";
+import {
+  checkDemoResetRateLimit,
+  markDemoResetCalled,
+} from "@/lib/auth/rateLimit";
 import { DEMO_TRIP_ID } from "@/lib/store/constants";
 import {
   getTripBundleByIdOrCode,
+  RateLimitError,
   resetDemoTrip,
   updateTripStatus,
 } from "@/lib/store/db";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(
   _request: Request,
@@ -18,7 +24,7 @@ export async function GET(
     if (!base) {
       return NextResponse.json({ error: "Trip not found." }, { status: 404 });
     }
-    const authMemberId = await getSessionMemberId(base.trip.id);
+    const authMemberId = await getEffectiveActorMemberId(base.trip.id);
     const bundle = await getTripBundleByIdOrCode(base.trip.id, authMemberId);
     return NextResponse.json(bundle);
   } catch (err) {
@@ -36,12 +42,25 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = await request.json();
-    const authMemberId = await getSessionMemberId(id);
 
-    if (body.action === "reset_demo" && id === DEMO_TRIP_ID) {
+    if (
+      body.action === "reset_demo" &&
+      (id === DEMO_TRIP_ID || id === "demo")
+    ) {
+      const rl = checkDemoResetRateLimit();
+      if (!rl.allowed) {
+        throw new RateLimitError(
+          `Demo reset is rate-limited. Please wait ${rl.retryAfterSec}s before resetting again.`,
+          rl.retryAfterSec
+        );
+      }
+      const authMemberId = await getEffectiveActorMemberId(DEMO_TRIP_ID);
       const bundle = await resetDemoTrip(authMemberId);
+      markDemoResetCalled();
       return NextResponse.json(bundle);
     }
+
+    const authMemberId = await getEffectiveActorMemberId(id);
 
     if (body.status === "active" || body.status === "closed") {
       const bundle = await updateTripStatus(id, body.status, authMemberId);

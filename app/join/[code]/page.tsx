@@ -17,9 +17,6 @@ export default function JoinTripPage() {
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [upiId, setUpiId] = useState("");
-  const [joinedAt, setJoinedAt] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,7 +29,6 @@ export default function JoinTripPage() {
         } else {
           const data = (await res.json()) as TripBundle;
           setBundle(data);
-          setJoinedAt(data.trip.startDate);
         }
       } catch {
         setError("Failed to load trip details.");
@@ -57,7 +53,6 @@ export default function JoinTripPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           displayName: displayName.trim(),
-          joinedAt,
           password,
           upiId: upiId.trim() || null,
         }),
@@ -70,6 +65,8 @@ export default function JoinTripPage() {
       setBusy(false);
     }
   }
+
+  const isClosed = bundle?.trip.status === "closed";
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-white to-teal-50/50 px-4 py-10">
@@ -119,91 +116,112 @@ export default function JoinTripPage() {
               </p>
             </div>
 
-            {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                {error}
-              </div>
-            )}
-
-            <form onSubmit={handleJoin} className="space-y-4">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Your Display Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Neha (or your existing name to sign in)"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Personal Password (min 4 chars — protects your expenses)
-                </label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                  <input
-                    type={showPass ? "text" : "password"}
-                    required
-                    minLength={4}
-                    placeholder="Choose or enter your password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-9 text-sm outline-none focus:border-teal-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPass((v) => !v)}
-                    className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600"
+            {isClosed ? (
+              <div className="space-y-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-semibold">This trip is closed.</p>
+                <p className="text-xs">
+                  New members cannot join a closed trip. Ask a Trip Admin to
+                  reopen it, or open the trip in read-only mode to view the
+                  final settlement.
+                </p>
+                <div className="flex gap-2">
+                  <Link
+                    href={`/trip/${bundle.trip.id}`}
+                    className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
                   >
-                    {showPass ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
+                    View Trip Summary
+                  </Link>
+                  <Link
+                    href="/"
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
+                  >
+                    Home
+                  </Link>
                 </div>
               </div>
+            ) : (
+              <>
+                {error && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {error}
+                  </div>
+                )}
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Join Date (You won&apos;t be charged for expenses before this
-                  date)
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={joinedAt}
-                  onChange={(e) => setJoinedAt(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
-                />
-              </div>
+                <form onSubmit={handleJoin} className="space-y-4">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      Your Display Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      placeholder="e.g. Neha (or your existing name to sign in)"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+                    />
+                  </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  UPI ID (optional — for receiving settlements)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. neha@okaxis"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm outline-none focus:border-teal-500"
-                />
-              </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      Personal Password (min 4 chars — protects your expenses)
+                    </label>
+                    <div className="relative">
+                      <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                      <input
+                        type={showPass ? "text" : "password"}
+                        required
+                        minLength={4}
+                        placeholder="Choose or enter your password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-9 text-sm outline-none focus:border-teal-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPass((v) => !v)}
+                        className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600"
+                      >
+                        {showPass ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full rounded-xl bg-teal-600 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-teal-700 disabled:opacity-50"
-              >
-                {busy ? "Joining..." : "Join Trip & Sign In"}
-              </button>
-            </form>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      UPI ID (optional — for receiving settlements)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={100}
+                      placeholder="e.g. neha@okaxis"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm outline-none focus:border-teal-500"
+                    />
+                  </div>
+
+                  <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+                    Your join date is recorded automatically by the server in
+                    the trip timezone so you aren&apos;t charged for earlier
+                    expenses.
+                  </p>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full rounded-xl bg-teal-600 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-teal-700 disabled:opacity-50"
+                  >
+                    {busy ? "Joining..." : "Join Trip & Sign In"}
+                  </button>
+                </form>
+              </>
+            )}
           </>
         )}
       </div>

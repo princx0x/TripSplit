@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { apiErrorResponse } from "@/lib/auth/http";
-import { getSessionMemberId } from "@/lib/auth/session";
+import { apiErrorResponse, getEffectiveActorMemberId } from "@/lib/auth/http";
 import { toggleSettlementPaid } from "@/lib/store/db";
+import { toggleSettlementSchema } from "@/lib/validation";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(
   request: Request,
@@ -9,14 +11,15 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    const body = await request.json();
-    const actorMemberId = await getSessionMemberId(id);
+    const raw = await request.json();
+    const body = toggleSettlementSchema.parse(raw);
+    const actorMemberId = await getEffectiveActorMemberId(id);
 
     const bundle = await toggleSettlementPaid(id, {
       fromMemberId: body.fromMemberId,
       toMemberId: body.toMemberId,
-      amountMinor: Number(body.amountMinor),
-      isPaid: Boolean(body.isPaid),
+      amountMinor: body.amountMinor,
+      isPaid: body.isPaid,
       actorMemberId,
     });
 

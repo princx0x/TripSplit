@@ -1,12 +1,18 @@
 import { NextResponse } from "next/server";
-import { apiErrorResponse } from "@/lib/auth/http";
-import { getSessionMemberId } from "@/lib/auth/session";
+import { apiErrorResponse, getEffectiveActorMemberId } from "@/lib/auth/http";
 import {
   addStop,
   deleteStop,
   reorderStops,
   updateStop,
 } from "@/lib/store/db";
+import {
+  addStopSchema,
+  reorderStopsSchema,
+  updateStopSchema,
+} from "@/lib/validation";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(
   request: Request,
@@ -14,10 +20,11 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    const body = await request.json();
-    const actorMemberId = await getSessionMemberId(id);
+    const raw = await request.json();
+    const actorMemberId = await getEffectiveActorMemberId(id);
 
-    if (body.action === "reorder" && Array.isArray(body.orderedStopIds)) {
+    if (raw && raw.action === "reorder") {
+      const body = reorderStopsSchema.parse(raw);
       const bundle = await reorderStops(
         id,
         body.orderedStopIds,
@@ -26,13 +33,7 @@ export async function POST(
       return NextResponse.json(bundle);
     }
 
-    if (!body.name || !body.name.trim()) {
-      return NextResponse.json(
-        { error: "Stop name is required." },
-        { status: 400 }
-      );
-    }
-
+    const body = addStopSchema.parse(raw);
     const bundle = await addStop(id, {
       name: body.name,
       insertAtPosition: body.insertAtPosition,
@@ -56,15 +57,9 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const body = await request.json();
-    const actorMemberId = await getSessionMemberId(id);
-
-    if (!body.stopId) {
-      return NextResponse.json(
-        { error: "stopId is required." },
-        { status: 400 }
-      );
-    }
+    const raw = await request.json();
+    const body = updateStopSchema.parse(raw);
+    const actorMemberId = await getEffectiveActorMemberId(id);
 
     const bundle = await updateStop(id, body.stopId, {
       name: body.name,
@@ -72,6 +67,7 @@ export async function PATCH(
       departureAt: body.departureAt,
       stayDuration: body.stayDuration,
       notes: body.notes,
+      expectedVersion: body.expectedVersion,
       actorMemberId,
     });
 
@@ -89,7 +85,7 @@ export async function DELETE(
     const { id } = await context.params;
     const { searchParams } = new URL(request.url);
     const stopId = searchParams.get("stopId");
-    const actorMemberId = await getSessionMemberId(id);
+    const actorMemberId = await getEffectiveActorMemberId(id);
 
     if (!stopId) {
       return NextResponse.json(

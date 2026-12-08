@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/auth/http";
-import { setSessionMemberId } from "@/lib/auth/session";
+import { getAllSessionTripIds, setSessionMemberId } from "@/lib/auth/session";
 import { createTrip, listTrips } from "@/lib/store/db";
+import { createTripSchema } from "@/lib/validation";
+
+export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const trips = await listTrips();
+    const allowedTripIds = await getAllSessionTripIds();
+    const trips = await listTrips(allowedTripIds);
     return NextResponse.json({ trips });
   } catch (err) {
     return NextResponse.json(
@@ -17,44 +21,19 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const {
-      name,
-      origin,
-      destination,
-      startDate,
-      endDate,
-      currency,
-      adminName,
-      adminPassword,
-      initialMode,
-    } = body;
-
-    if (
-      !name ||
-      !origin ||
-      !destination ||
-      !startDate ||
-      !endDate ||
-      !adminName ||
-      !adminPassword
-    ) {
-      return NextResponse.json(
-        { error: "All required trip fields including admin password must be provided." },
-        { status: 400 }
-      );
-    }
+    const raw = await request.json();
+    const body = createTripSchema.parse(raw);
 
     const { bundle, adminMemberId } = await createTrip({
-      name,
-      origin,
-      destination,
-      startDate,
-      endDate,
-      currency: currency || "INR",
-      adminName,
-      adminPassword,
-      initialMode,
+      name: body.name,
+      origin: body.origin,
+      destination: body.destination,
+      startDate: body.startDate,
+      endDate: body.endDate,
+      currency: body.currency,
+      adminName: body.adminName,
+      adminPassword: body.adminPassword,
+      initialMode: body.initialMode,
     });
 
     await setSessionMemberId(bundle.trip.id, adminMemberId);

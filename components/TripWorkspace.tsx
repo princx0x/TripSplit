@@ -125,6 +125,25 @@ export function TripWorkspace({ initialBundle }: TripWorkspaceProps) {
     }
   }
 
+  async function handleDemoSwitch(memberId: string) {
+    setStatusError(null);
+    try {
+      const res = await fetch(`/api/trips/${bundle.trip.id}/auth`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberId, password: DEMO_PASSWORD }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setBundle(data.bundle);
+      } else {
+        setStatusError(data.error || "Unable to switch demo user.");
+      }
+    } catch {
+      setStatusError("Unable to switch demo user.");
+    }
+  }
+
   async function handleSignOut() {
     const res = await fetch(`/api/trips/${bundle.trip.id}/auth`, {
       method: "DELETE",
@@ -156,14 +175,17 @@ export function TripWorkspace({ initialBundle }: TripWorkspaceProps) {
   }
 
   async function handleResetDemo() {
+    setStatusError(null);
     const res = await fetch(`/api/trips/${DEMO_TRIP_ID}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "reset_demo" }),
     });
+    const data = await res.json();
     if (res.ok) {
-      const updated = (await res.json()) as TripBundle;
-      setBundle(updated);
+      setBundle(data as TripBundle);
+    } else {
+      setStatusError(data.error || "Unable to reset demo.");
     }
   }
 
@@ -250,7 +272,31 @@ export function TripWorkspace({ initialBundle }: TripWorkspaceProps) {
                 </span>
               </button>
 
-              {activeMember ? (
+              {isDemoTrip ? (
+                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-teal-200 bg-teal-50/70 p-1 text-xs">
+                  <span className="px-1.5 font-medium text-teal-800">
+                    Demo user:
+                  </span>
+                  {bundle.members.map((m) => {
+                    const isCurrent = activeMember?.id === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => void handleDemoSwitch(m.id)}
+                        className={`rounded-lg px-2 py-1 font-semibold transition ${
+                          isCurrent
+                            ? "bg-teal-600 text-white shadow-xs"
+                            : "bg-white text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {m.displayName}
+                        {m.role === "admin" ? " (Admin)" : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : activeMember ? (
                 <div className="flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-1.5 text-xs">
                   {isAdmin && <Shield className="h-3.5 w-3.5 text-indigo-600" />}
                   <span className="font-semibold text-slate-900">

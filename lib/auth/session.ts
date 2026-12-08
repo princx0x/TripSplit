@@ -10,8 +10,19 @@ const SECRET_FILE = path.join(DATA_DIR, ".auth-secret");
 let cachedSecret: string | null = null;
 
 function getAuthSecret(): string {
-  if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) {
-    return process.env.AUTH_SECRET;
+  const envSecret = process.env.AUTH_SECRET;
+  if (envSecret && envSecret.length >= 32) {
+    return envSecret;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "AUTH_SECRET environment variable (at least 32 characters) is required in production."
+    );
+  }
+
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
   }
   if (cachedSecret) return cachedSecret;
 
@@ -22,7 +33,7 @@ function getAuthSecret(): string {
       return existing;
     }
   } catch {
-    // create below
+    // create dev-only local secret below
   }
 
   const generated = crypto.randomBytes(32).toString("hex");
@@ -30,7 +41,7 @@ function getAuthSecret(): string {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(SECRET_FILE, generated, "utf-8");
   } catch {
-    // fallback to in-memory secret if filesystem is read-only
+    // fallback to in-memory secret in dev/test if read-only
   }
   cachedSecret = generated;
   return generated;
@@ -90,6 +101,12 @@ export function decodeSessionCookie(raw?: string | null): SessionMap {
   }
 }
 
+export async function getAllSessionTripIds(): Promise<string[]> {
+  const store = await cookies();
+  const raw = store.get(COOKIE_NAME)?.value;
+  return Object.keys(decodeSessionCookie(raw));
+}
+
 export async function getSessionMemberId(
   tripId: string
 ): Promise<string | null> {
@@ -109,6 +126,7 @@ export async function setSessionMemberId(
   store.set(COOKIE_NAME, encodeSessionCookie(next), {
     httpOnly: true,
     sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 60 * 60 * 24 * 14, // 14 days
   });
@@ -123,6 +141,7 @@ export async function clearSessionMemberId(tripId: string): Promise<void> {
   store.set(COOKIE_NAME, encodeSessionCookie(next), {
     httpOnly: true,
     sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 60 * 60 * 24 * 14,
   });

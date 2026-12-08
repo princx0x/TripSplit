@@ -160,3 +160,4 @@ vite.config.ts.timestamp-*
 ps.pdf
 data/
 DETAILED_DOCS.md
+*.zip

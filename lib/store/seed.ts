@@ -20,9 +20,11 @@ export function createDemoSeedData(): DatabaseSchema {
       displayName: "Aman",
       role: "admin",
       joinedAt: "2026-12-07",
+      joinedAtTs: "2026-12-07T08:00:00.000Z",
       leftAt: null,
       upiId: "aman.tripsplit@okaxis",
       passwordHash: demoHash,
+      version: 1,
     },
     {
       id: "mem-riya",
@@ -30,9 +32,11 @@ export function createDemoSeedData(): DatabaseSchema {
       displayName: "Riya",
       role: "member",
       joinedAt: "2026-12-07",
+      joinedAtTs: "2026-12-07T08:05:00.000Z",
       leftAt: null,
       upiId: "riya.tripsplit@okicici",
       passwordHash: demoHash,
+      version: 1,
     },
     {
       id: "mem-karan",
@@ -40,9 +44,11 @@ export function createDemoSeedData(): DatabaseSchema {
       displayName: "Karan",
       role: "member",
       joinedAt: "2026-12-07",
+      joinedAtTs: "2026-12-07T08:10:00.000Z",
       leftAt: null,
       upiId: "karan.tripsplit@okhdfcbank",
       passwordHash: demoHash,
+      version: 1,
     },
     {
       id: "mem-neha",
@@ -50,9 +56,11 @@ export function createDemoSeedData(): DatabaseSchema {
       displayName: "Neha",
       role: "member",
       joinedAt: "2026-12-10", // Day 4 late joiner
+      joinedAtTs: "2026-12-10T08:15:00.000Z",
       leftAt: null,
       upiId: null,
       passwordHash: demoHash,
+      version: 1,
     },
   ];
 
@@ -66,6 +74,7 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-07T07:30",
       stayDuration: "Origin",
       notes: "Morning Shatabdi Express departure from New Delhi station.",
+      version: 1,
     },
     {
       id: "stop-jaipur",
@@ -76,6 +85,7 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-09T09:00",
       stayDuration: "2 nights",
       notes: "Amber Fort, Hawa Mahal, and Pink City dinner.",
+      version: 1,
     },
     {
       id: "stop-ajmer",
@@ -86,6 +96,7 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-09T15:00",
       stayDuration: "3.5 hours",
       notes: "Mid-route stop added on Day 3 for lunch & sightseeing.",
+      version: 1,
     },
     {
       id: "stop-pushkar",
@@ -96,6 +107,7 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-11T08:00",
       stayDuration: "2 nights",
       notes: "Neha joins on Day 4 (Dec 10). Scooter rental to Brahma Temple & sunset point.",
+      version: 1,
     },
     {
       id: "stop-udaipur",
@@ -106,6 +118,7 @@ export function createDemoSeedData(): DatabaseSchema {
       departureAt: "2026-12-12T18:00",
       stayDuration: "1 night",
       notes: "Lake Pichola boat ride & final group settlement.",
+      version: 1,
     },
   ];
 
@@ -181,6 +194,7 @@ export function createDemoSeedData(): DatabaseSchema {
       overrideMemberIds: [],
       splits: hotelSplits,
       createdByMemberId: "mem-aman",
+      version: 1,
       createdAt: "2026-12-07T09:00:00.000Z",
     },
     {
@@ -197,6 +211,7 @@ export function createDemoSeedData(): DatabaseSchema {
       overrideMemberIds: [],
       splits: dinnerSplits,
       createdByMemberId: "mem-riya",
+      version: 1,
       createdAt: "2026-12-08T21:00:00.000Z",
     },
     {
@@ -213,6 +228,7 @@ export function createDemoSeedData(): DatabaseSchema {
       overrideMemberIds: [],
       splits: scooterSplits,
       createdByMemberId: "mem-karan",
+      version: 1,
       createdAt: "2026-12-10T10:30:00.000Z",
     },
   ];

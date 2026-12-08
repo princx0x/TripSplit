@@ -54,9 +54,10 @@ export function RouteTab({
   const [newStopName, setNewStopName] = useState("");
   const [newStayDuration, setNewStayDuration] = useState("");
   const [newNotes, setNewNotes] = useState("");
-  const [newMode, setNewMode] = useState<TravelMode>("car");
+  const [newMode, setNewMode] = useState<TravelMode | "">("");
 
   const [editingStopId, setEditingStopId] = useState<string | null>(null);
+  const [editingExpectedVersion, setEditingExpectedVersion] = useState<number>(1);
   const [editForm, setEditForm] = useState({
     name: "",
     arrivalAt: "",
@@ -70,6 +71,22 @@ export function RouteTab({
 
   const isClosed = bundle.trip.status === "closed";
   const canEdit = Boolean(activeMember) && !isClosed;
+
+  async function refreshLatestBundle() {
+    const res = await fetch(`/api/trips/${bundle.trip.id}`, {
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const latest = (await res.json()) as TripBundle;
+      onUpdate(latest);
+      if (editingStopId) {
+        const refreshedStop = latest.stops.find((s) => s.id === editingStopId);
+        if (refreshedStop) {
+          setEditingExpectedVersion(refreshedStop.version ?? 1);
+        }
+      }
+    }
+  }
 
   async function handleInsertStop(e: React.FormEvent) {
     e.preventDefault();
@@ -91,7 +108,7 @@ export function RouteTab({
           insertAtPosition,
           stayDuration: newStayDuration.trim(),
           notes: newNotes.trim(),
-          modeFromPrev: newMode,
+          ...(newMode ? { modeFromPrev: newMode } : {}),
         }),
       });
       const data = await res.json();
@@ -100,6 +117,7 @@ export function RouteTab({
       setNewStopName("");
       setNewStayDuration("");
       setNewNotes("");
+      setNewMode("");
       setInsertingAfterIndex(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add stop");
@@ -110,6 +128,7 @@ export function RouteTab({
 
   function startEdit(stop: StopRecord) {
     setEditingStopId(stop.id);
+    setEditingExpectedVersion(stop.version ?? 1);
     setEditForm({
       name: stop.name,
       arrivalAt: stop.arrivalAt,
@@ -132,9 +151,18 @@ export function RouteTab({
         body: JSON.stringify({
           stopId: editingStopId,
           ...editForm,
+          expectedVersion: editingExpectedVersion,
         }),
       });
       const data = await res.json();
+      if (res.status === 409) {
+        await refreshLatestBundle();
+        setError(
+          data.error ||
+            "Someone else just changed this. We've refreshed it so you can review and retry."
+        );
+        return;
+      }
       if (!res.ok) throw new Error(data.error || "Failed to update stop");
       onUpdate(data);
       setEditingStopId(null);
@@ -294,9 +322,14 @@ export function RouteTab({
             />
             <select
               value={newMode}
-              onChange={(e) => setNewMode(e.target.value as TravelMode)}
+              onChange={(e) => setNewMode(e.target.value as TravelMode | "")}
               className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-500"
             >
+              <option value="">
+                {insertingAfterIndex < bundle.stops.length - 1
+                  ? "Inherit existing leg mode"
+                  : "Default mode (Car / Cab)"}
+              </option>
               {TRAVEL_MODES.map((m) => (
                 <option key={m.value} value={m.value}>
                   Travel via {m.label}

@@ -29,6 +29,7 @@ import {
   DEMO_PASSWORD,
   DEMO_TRIP_ID,
 } from "@/lib/store/constants";
+import { todayInTimezone } from "@/lib/time";
 
 interface TripSummaryCard {
   id: string;
@@ -54,11 +55,12 @@ export function HomeClient({
   const [joinCode, setJoinCode] = useState("");
   const [showCreate, setShowCreate] = useState(false);
 
+  const today = todayInTimezone();
   const [name, setName] = useState("");
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
-  const [startDate, setStartDate] = useState("2026-12-07");
-  const [endDate, setEndDate] = useState("2026-12-12");
+  const [startDate, setStartDate] = useState(today);
+  const [endDate, setEndDate] = useState(today);
   const [currency, setCurrency] = useState("INR");
   const [adminName, setAdminName] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
@@ -453,6 +455,10 @@ export function HomeClient({
                   <option value="INR">INR (₹)</option>
                   <option value="USD">USD ($)</option>
                   <option value="EUR">EUR (€)</option>
+                  <option value="GBP">GBP (£)</option>
+                  <option value="AED">AED</option>
+                  <option value="THB">THB (฿)</option>
+                  <option value="SGD">SGD (S$)</option>
                 </select>
               </div>
               <div>
