@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { apiErrorResponse } from "@/lib/auth/http";
+import { ConflictError } from "@/lib/store/db";
 import {
   checkPayerEligibility,
   compareDateStrings,
@@ -238,5 +240,16 @@ describe("Phase 1: money engine edge cases & time/validation", () => {
         splitType: "equal",
       })
     ).toThrow();
+  });
+
+  it("maps optimistic concurrency and closed-trip ConflictError to HTTP 409", async () => {
+    const res = apiErrorResponse(
+      new ConflictError(
+        "Someone else just changed this. We've refreshed it so you can review and retry."
+      )
+    );
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain("Someone else just changed this");
   });
 });

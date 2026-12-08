@@ -1,344 +1,436 @@
-<div align="center">
+# TripSplit
 
-# 🧭 TripSplit
+Plan multi-stop group trips together, apply fair late-joiner and early-leaver expense rules automatically, and settle up in the mathematical minimum number of UPI transfers.
 
-**Plan multi-stop group trips together, track expenses as you go, and settle up fairly with the fewest possible payments.**
+![Next.js 15.5](https://img.shields.io/badge/Next.js-15.5-black)
+![TypeScript 5.8](https://img.shields.io/badge/TypeScript-5.8-3178C6)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Supabase-3ECF8E)
+![Vercel](https://img.shields.io/badge/Hosted-Vercel-000000)
+![Tests](https://img.shields.io/badge/Tests-29%20passed%20(1%20DB%20skipped)-22c55e)
 
-Built for the **GDG IIT Patna × Hack2Skill** hackathon — Problem Statement 1: **TripSplit**.
-
-</div>
-
----
-
-## 🎯 Overview
-
-Group trips are fun to plan and painful to settle. Plans live in chat groups, costs live in someone's notes app, and one person ends up spending hours working out who owes whom.
-
-**TripSplit** is a collaborative web application where a group can:
-
-1. **Plan** a shared multi-stop route with any number of intermediate stops and a travel mode for every leg.
-2. **Collaborate** across members, including people who join mid-trip or leave early, with role-based permissions.
-3. **Track** shared expenses as the trip progresses with automatic eligibility enforcement and exact integer rounding.
-4. **Settle** at the end with interactive spending charts, UPI payment links & QR codes, and a minimized set of transfers.
-
-All money calculations are deterministic TypeScript pure functions with unit and property tests. **No LLM is ever involved in calculating money.**
+- **Live demo:** https://trip-split-z9kh.vercel.app/
+- **GitHub:** https://github.com/princx0x/TripSplit
+- **Demo video:** [TODO: paste demo video link]
 
 ---
 
-## 🔑 Live Demo & Quick Access for Evaluators
+## 1. Quick Start for Evaluators
 
-| Item | Details |
-|---|---|
-| **Live URL** | `[Add your deployed Vercel URL after running the deploy checklist]` |
-| **Pre-filled Demo Trip** | Click **"Try the Demo Trip (Rajasthan)"** on the home page, or open `/join/DEMO123` |
-| **Demo Access** | **Real trips use simple name + password accounts so roles are enforced. The demo trip needs no sign-in.** |
-| **Demo Accounts** | `Aman` (Admin), `Riya` (Member), `Karan` (Member), `Neha` (Late-joining Member, Day 4) — shared demo password: `demo123` |
-| **1-Click Persona Switch** | The demo trip opens already signed in as **Aman (Admin)**, with one-click buttons in the header to switch between **Aman**, **Riya**, **Karan**, and **Neha** |
-| **Reset Demo Data** | Click **"Reset Demo"** in the trip header (restores the Rajasthan scenario; 30-second cooldown) |
+> **Try it in 30 seconds at https://trip-split-z9kh.vercel.app/**
+> Click **Try the Demo Trip (Rajasthan)** on the home page. **No sign-in is required** — the demo trip opens signed in as **Aman (Admin)** with one-click persona buttons in the navbar to act as Riya, Karan, or Neha.
 
-The demo trip reproduces the sample scenario from the problem statement: **Delhi → Jaipur → Ajmer → Pushkar → Udaipur**, with **Aman**, **Riya**, **Karan**, and Day-4 late joiner **Neha**.
+### Demo Accounts (`DEMO123` · Shared Password: `demo123`)
 
----
+| Name | Role | Joined | UPI ID | Purpose in Demo |
+|---|---|---|---|---|
+| **Aman** | Trip Admin | 2026-12-07 (Day 1) | `aman.tripsplit@okaxis` | Full-trip traveler & Admin (paid ₹9,000 hotel) |
+| **Riya** | Member | 2026-12-07 (Day 1) | `riya.tripsplit@okicici` | Full-trip traveler (paid ₹2,400 dinner) |
+| **Karan** | Member | 2026-12-07 (Day 1) | `karan.tripsplit@okhdfcbank` | Full-trip traveler (paid ₹1,200 scooter rental) |
+| **Neha** | Member | 2026-12-10 (Day 4) | `—` | **Late joiner** (excluded from Day 1 & Day 2 expenses) |
 
-## ✅ Features
+### 5-Minute Evaluation Path
 
-### Trip and Group Management
-- [x] Create a trip with name, origin, destination, dates, initial travel mode, and base currency (`INR`, `USD`, `EUR`, `GBP`, `AED`, `THB`, `SGD` — all 2-decimal currencies stored in integer minor units)
-- [x] Invite others via shareable link (`/join/[code]`) and 8-character join code
-- [x] Join an ongoing trip at any time — join date is recorded server-side in the trip timezone (`Asia/Kolkata` by default via `TRIP_TIMEZONE`) along with an audit timestamp (`joinedAtTs`)
-- [x] Mark a member as left/inactive from a given date (`leftAt`), reactivate them, or adjust join date (Trip Admin)
-- [x] Roles: **Trip Admin** (manages roles, join/exit dates, admin expense overrides, and closing/reopening the trip) and **Member**
-- [x] Real-time-like collaborative sync: visibility-aware 3-second version polling (`/api/trips/[id]/version`) with immediate focus refresh, exponential backoff, and a live `Live` / `Reconnecting…` status indicator
-- [x] Closed-trip enforcement on the server (`HTTP 409` on mutations while closed, while allowing settlement tracking and Admin reopen)
+1. **Open the Demo Trip:** Click **Try the Demo Trip (Rajasthan)** on the home page (or visit `/trip/trip-rajasthan-demo`). Notice the top-bar persona switcher (`Aman (Admin)`, `Riya`, `Karan`, `Neha`), the **Live** sync badge, and the **Reset Demo** button in the top navbar.
+2. **Inspect Route & Map:** Open **Route (5)** to view `Delhi → Jaipur → Ajmer → Pushkar → Udaipur` with per-leg modes (`train`, `car`, `car`, `bus`). Toggle **List / Map** to view the interactive Leaflet + OpenStreetMap route map. Try inserting or editing a stop — adjacent travel modes are preserved automatically.
+3. **Verify Late-Joiner Exclusion:** Open **Expenses (3)** and notice Neha was charged **₹0** for **Jaipur Hotel Booking (Fixed)** (`2026-12-07`) and **Jaipur Dinner (Day 2)** (`2026-12-08`), and **₹300** for **Pushkar Scooter Rental (Day 4)** (`2026-12-10`). Switch to **Neha** in the top navbar and use the **Charged / Excluded** filter pill.
+4. **Check Expense Transparency:** Click **Why was I charged?** on any expense card to inspect the exact split formula, each member's inclusion status, and plain-English reason (`joined_after`, `left_before`, `admin_override`, etc.). Try adding an expense with **Percentage (%)** or **Weighted Shares**.
+5. **Inspect Minimized Settlement & UPI QR:** Open **Settle & Charts** to see the 3 minimized transfers (`Karan → Aman ₹2,900`, `Riya → Aman ₹1,700`, `Neha → Aman ₹300`), scannable **QR** codes, `upi://pay` links, **Mark Paid** progress tracker, and **WhatsApp / Copy Summary / Export PDF** buttons. Click **Reset Demo** in the navbar anytime to restore the original Rajasthan dataset.
 
-### Route Planning
-- [x] Origin, destination, and unlimited intermediate stops
-- [x] Add, edit, remove (minimum 2 stops kept), reorder, and insert stops mid-route
-- [x] Travel mode per consecutive leg: `car` (Car / Cab), `bus`, `train`, `flight`, `bike` (Bike / Scooter), `walking`
-- [x] Smart leg reconciliation (`lib/route/legs.ts`): untouched legs retain their IDs and modes, mid-route insertions inherit the spanned leg's mode, and deleting a middle stop inherits the incoming leg's mode
-- [x] Per-stop arrival/departure date-time, duration of stay, and notes
+### Testing the Late-Joiner Rule on a New Trip
 
-### Expense Tracking & Concurrency
-- [x] Title, amount, category (`stay`, `food`, `transport`, `activities`, `shopping`, `other`), date, payer, and participants
-- [x] Add, edit (`PATCH`), and delete (`DELETE`) expenses with creator/payer/Admin ownership guards
-- [x] Split types: **Equal split** (with deterministic seed-rotated remainder distribution) and **Exact amounts**
-- [x] Late-joiner and early-leaver automatic exclusion with optional Trip Admin override
-- [x] Fixed/advance cost flag (`isFixedCost`)
-- [x] Optimistic concurrency (`expectedVersion` checks on stops, members, and expenses returning `HTTP 409` on simultaneous edits without discarding unsaved form input)
-
-### Live Balances & End-of-Trip Analysis
-- [x] Running net balance (`Paid`, `Consumed`, `Net`) per person at any point in the trip
-- [x] Total trip cost, average per person, Paid vs. Consumed table
-- [x] Category-wise breakdown chart, Day-wise spending trend chart, and Paid vs. Consumed comparison chart (Recharts)
-- [x] Minimized settlement plan: minimum number of transfers (exact for groups up to 14 people, greedy above that)
-
-### Frontend
-- [x] Mobile-first responsive UI with Tailwind CSS v4
-- [x] Loading, empty, warning, and conflict states
+1. Click **Create a Trip** on the home page, set trip dates, your Admin name, and a password.
+2. Copy the invite link (`/join/<JOIN_CODE>`) and open it in an incognito window (or sign out and join) with a second account.
+3. Join dates are **server-recorded** in `TRIP_TIMEZONE` (`Asia/Kolkata`) on `/join/[code]` and cannot be self-edited by the joiner.
+4. To simulate a mid-trip join date on a new trip, sign in as the Trip Admin, open the **Group** tab, adjust the member's **Joined** date picker, and click **Set Join**.
 
 ---
 
-## ⭐ Extra Features (Working in the App)
+## 2. Overview
 
-| # | Feature | What it does | Where to find it |
+Group trips break spreadsheet-style expense trackers because itineraries change mid-trip, people join late or leave early, and manual IOU settlement creates unnecessary back-and-forth payments. **TripSplit** unifies a shared multi-stop route planner with a deterministic expense ledger so every route edit preserves travel modes and every rupee stays accounted for.
+
+**All money logic is deterministic code (`lib/money/`); no LLM is ever involved in calculating splits, balances, or settlements.** Every amount is stored in integer minor units (paise), balances are derived strictly from verified splits, and settlement plans use an exact subset-partition algorithm to minimize transfers.
+
+---
+
+## 3. Features
+
+Core requirements checklist mapped to sections 4.1–4.7 of the problem statement:
+
+| Spec | Requirement | Status | Where to see it in the app |
 |---|---|---|---|
-| 1 | **"Why was I charged?" explainer** | Shows per expense whether each member was included or excluded, the exact split formula, and the plain-English reason (e.g., joined after or left before) | Expenses tab → `Why was I charged?` + filter pills |
-| 2 | **UPI settlement links & QR** | Generates `upi://pay` deep links (`Pay <Name> ₹X`) and scannable QR codes for INR transfers, with inline UPI ID editing | Settle & Charts tab → Transfer row (`Pay` / `QR`) & Group tab |
-| 3 | **Mark settlements as paid + Remaining tracker** | Live progress bar showing Paid vs. Remaining to Settle and settled date per transfer | Settle & Charts tab → `Settlement Progress` & `Mark Paid` |
-| 4 | **Shareable WhatsApp summary & PDF export** | Copy formatted summary, open directly in WhatsApp, download `.txt`, or export a clean print-formatted PDF | Settle & Charts tab → `Copy Summary` / `WhatsApp` / `Export PDF` |
-| 5 | **Activity log** | Chronological audit trail of trip creation, joins, route edits, expense changes (old → new), admin overrides, and settlements | Group tab → `Activity Log` |
-| 6 | **Privacy-scoped Home trip list** | Home page lists only the Demo Trip plus trips the visitor has a valid session for | Home page (`/`) |
-| 7 | **Interactive Route Map** | Leaflet + OpenStreetMap route view with color-coded leg polylines, mode icons at midpoints, Nominatim geocoding, and list fallback | Route tab → `Map` |
-| 8 | **Percentage (%) & Weighted Shares splits** | Supports percentage splits (validated to sum to 100%) and arbitrary weight shares using deterministic largest-remainder `BigInt` rounding | Expenses tab → `Split Type` |
+| **4.1** | Create trip, 8-char invite code & `/join/[code]` link | Done | Home page → **Create a Trip**; **Group** tab → **Copy Invite Link** |
+| **4.1** | Join mid-trip with server-recorded join date; mark early exit / reactivate | Done | `/join/[code]` (server-controlled date); **Group** tab → **Mark Left** / **Reactivate** / **Set Join** |
+| **4.1** | Admin vs. Member roles + multi-user live sync (3s polling) | Done | Top navbar (`Demo user` switcher / `Switch`, `Live` sync indicator, `Close & Settle`) |
+| **4.2** | Origin, destination, unlimited stops; insert mid-route, edit, delete, reorder | Done | **Route** tab (`+ Insert Stop`, edit, reorder arrows, delete) |
+| **4.2** | Per-leg mode (`car`, `bus`, `train`, `flight`, `bike`, `walking`) + arrival/departure/stay/notes | Done | **Route** tab → leg mode dropdown & stop cards; preserved across edits |
+| **4.3** | Expense fields, Equal / Exact / Percentage / Shares splits, Fixed/Advance flag | Done | **Expenses** tab → **+ Add Expense** |
+| **4.3** | Automatic late-joiner & early-leaver exclusion + Admin Override + audit trail | Done | **Expenses** tab → participant eligibility list & **Admin Include** button |
+| **4.4** | Live derived balances (`Paid`, `Share`, `Net`) & active traveler metrics | Done | **Overview** tab → **Live Net Balances** & KPI cards |
+| **4.5** | Closed-trip summary, category pie chart, day-wise trend chart, paid vs. consumed bar chart | Done | Top navbar → **Close & Settle** → **Settle & Charts** tab |
+| **4.5** | Minimized settlement transfers | Done | **Settle & Charts** tab → **Minimized Settlement Plan** |
+| **4.6** | Mobile-first responsive UI, loading/empty/error states | Done | Responsive Tailwind v4 layout across `/`, `/join/[code]`, `/trip/[id]`; **Expenses** tab inline `+ Add Expense` form |
+| **4.7** | Live public Vercel URL + GitHub repository | Done | https://trip-split-z9kh.vercel.app/ & GitHub link above |
 
 ---
 
-## 📸 Screenshots
+## 4. Extra Features
 
-> Place deployment screenshots under `docs/screenshots/` before final submission.
+Only features implemented and verified in the codebase are listed below:
 
-| Screen | Preview |
+| Feature | What it does | Where to find it in the app | Why it matters |
+|---|---|---|---|
+| **Interactive Route Map** | Renders stops with custom pins and color-coded leg polylines on OpenStreetMap, geocoding new stops via Nominatim with graceful list fallback | **Route** tab → **Map** toggle | Gives instant spatial context for road, rail, and flight legs without paid map keys |
+| **Percentage (%) & Weighted Shares splits** | Supports arbitrary percentages (validated to 100%) and fractional shares using `BigInt` largest-remainder rounding | **Expenses** tab → `+ Add Expense` → **Split Type** | Covers unequal rooms, cab shares, and couple splits without manual paise math |
+| **"Why was I charged?" explainer** | Shows exact formula, inclusion/exclusion badge, and plain-English explanation per member alongside Charged/Excluded filters | **Expenses** tab → **Why was I charged?** on any expense | Eliminates group disputes over late-joiner exclusions and remainder paise |
+| **Exact debt minimisation (<= 14 people)** | Bitmask DP partitions zero-sum subsets to guarantee the mathematical minimum number of transfers (`N - maxGroups`) | **Settle & Charts** tab → **Minimized Settlement Plan** | Solves greedy counterexamples and collapses cycles down to true optimal transfers |
+| **UPI payment links & QR codes** | Generates NPCI `upi://pay` deep links (`Pay <Name> ₹X`) and scannable SVG QR codes for INR transfers with inline UPI ID editing | **Settle & Charts** tab → **Pay** / **QR** & **Group** tab | Turns settlement plans into one-tap UPI payments on mobile |
+| **Mark settlements as paid + progress tracker** | Persists paid status per transfer, displays settlement date, and tracks Paid vs. Remaining balance | **Settle & Charts** tab → **Settlement Progress** & **Mark Paid** | Prevents double payments while settling up after the trip |
+| **WhatsApp, text & PDF settlement export** | Copies formatted ledger text, opens WhatsApp (`wa.me`), downloads `.txt`, or triggers clean print-to-PDF layout | **Settle & Charts** tab → **Copy Summary / WhatsApp / Export PDF / .txt** | Lets the group share final balances immediately in chat |
+| **Expense editing + 409 optimistic concurrency** | Tracks integer `version` on stops, members, and expenses; returns HTTP `409`, refreshes data, and keeps unsaved form edits | **Expenses** / **Route** / **Group** tabs → Edit (`Pencil` icon) | Prevents silent last-write-wins overwrites during simultaneous edits |
+| **Activity log audit trail** | Logs trip creation, joins, stop edits, expense edits (`old → new`), admin overrides, and settlements | **Group** tab → **Activity Log** | Keeps every admin override and expense modification transparent |
+| **Visibility-aware 3s sync + Live indicator** | Polls `/api/trips/[id]/version`, skips background tabs, backs off on network drops, and displays **Live / Reconnecting…** | Top navbar → **Live** status chip | Keeps devices in sync without hammering serverless database connections |
+| **One-click Demo Switcher & Reset Demo** | Switches active demo user (`Aman`, `Riya`, `Karan`, `Neha`) without password prompts and restores the Rajasthan seed with 30s cooldown | Top navbar inside Demo Trip (`DEMO123`) | Lets evaluators test Admin vs. Member permissions and reset cleanly in seconds |
+| **Privacy-scoped Home trip list** | Home page lists only the public Demo Trip plus trips for which the browser holds a valid signed session cookie | Home page (`/`) → **Your Trips** | Prevents unrelated private trips created on the shared instance from leaking |
+
+---
+
+## 5. Screenshots
+
+> Capture screenshots from https://trip-split-z9kh.vercel.app/ following [docs/screenshots/README.txt](docs/screenshots/README.txt) and save them under `docs/screenshots/`.
+
+| View | Preview |
 |---|---|
-| Home & Demo Entry | `docs/screenshots/home.png` |
-| Route Planner | `docs/screenshots/route.png` |
-| Expenses & "Why was I charged?" | `docs/screenshots/expenses.png` |
-| Settlement, UPI QR & Charts | `docs/screenshots/settlement.png` |
+| Home & Demo Entry | ![Home Dashboard](docs/screenshots/dashboard.png) |
+| Route Planner (List View) | ![Route List View](docs/screenshots/route-list.png) |
+| Interactive Route Map (Leaflet) | ![Route Map View](docs/screenshots/route-map.png) |
+| Add Expense (Percent & Shares Split) | ![Add Expense Form](docs/screenshots/add-expense.png) |
+| Live Net Balances (Overview) | ![Live Net Balances](docs/screenshots/live-balances.png) |
+| "Why Was I Charged?" Explainer | ![Why Was I Charged](docs/screenshots/why-charged.png) |
+| Closed-Trip Analysis & Charts | ![Closed Trip Analytics](docs/screenshots/closed-analysis.png) |
+| Minimized Settlement & UPI QR Code | ![Settlement & UPI QR](docs/screenshots/settlement-upi-qr.png) |
+| Mobile Responsive View | ![Mobile View](docs/screenshots/mobile-view.png) |
 
 ---
 
-## 🛠 Tech Stack
+## 6. Tech Stack
 
-| Layer | Technology | Why |
+| Layer | Technology (from `package.json`) | Why it was chosen |
 |---|---|---|
-| Frontend & API | Next.js 15 (App Router) + React 19 + TypeScript | Unified SSR pages, client workspace, and dynamic REST API routes |
-| Styling | Tailwind CSS v4 + Lucide React | Consistent responsive design system and travel-mode iconography |
-| Database | Supabase PostgreSQL (`pg` pooler + SQL schema) | Relational ledger with row-level `SELECT ... FOR UPDATE` transactions |
-| Auth & Sessions | Signed HMAC-SHA256 `HttpOnly` cookies + `scrypt` per-member passwords | Enforces Admin vs. Member roles and expense ownership without third-party lock-in |
-| Validation | Zod | Strict runtime input validation on every API route |
-| Charts | Recharts | Category-wise, day-wise, and paid-vs-consumed visualizations |
-| Maps | Leaflet + OpenStreetMap + Nominatim | Free interactive route map with no API key required |
-| UPI QR | `qrcode.react` | Client-side SVG QR rendering for `upi://pay` links |
-| Testing | Vitest | Unit, property, leg-reconciliation, auth, and optional Postgres integration tests |
-| Hosting | Vercel | Serverless Next.js deployment |
+| **Framework & UI** | Next.js `^15.5.29` (App Router) + React `^19.3.1` | Unified SSR pages, client workspaces, and REST API routes in one Vercel deployment |
+| **Language & Styling** | TypeScript `^5.8.3` + Tailwind CSS `^4.3.5` + Lucide React `^1.88.0` | End-to-end type safety across DB, API, money engine, and responsive mobile-first UI |
+| **Database** | PostgreSQL on Supabase (`pg ^8.23.1` transaction pooler) | ACID transactions with row-level `SELECT ... FOR UPDATE` locking and relational integrity |
+| **Validation** | Zod `^4.6.7` | Strict runtime schema validation with clear field-level HTTP 400 error messages |
+| **Auth & Sessions** | Node `crypto.scryptSync` + HMAC-SHA256 signed `HttpOnly` cookies | Zero external auth lock-in while enforcing real Admin vs. Member permissions |
+| **Charts** | Recharts `^3.11.3` | Responsive category, day-wise, and paid-vs-consumed trip analysis visualizations |
+| **Route Maps** | Leaflet `^1.9.4` + OpenStreetMap + Nominatim | Interactive multi-stop map and geocoding with zero API key requirement |
+| **UPI QR** | `qrcode.react ^4.2.0` | Client-side SVG QR rendering for NPCI `upi://pay` payment links |
+| **Testing** | Vitest `^5.1.2` + `tsx ^4.23.15` | Fast unit, property, leg-reconciliation, auth, and optional Postgres integration tests |
+| **Hosting** | Vercel | Zero-config serverless Next.js hosting with SSL and environment management |
 
 ---
 
-## 🏗 Architecture
+## 7. Architecture
 
 ```mermaid
 flowchart LR
-  Browser["Browser (React 19 / Next.js UI)"] -- "REST JSON + 3s version poll" --> API["Next.js App Router API Routes"]
-  API --> Auth["Signed Cookie Sessions (lib/auth)"]
-  API --> Val["Zod Validation (lib/validation.ts)"]
-  API --> Money["Pure Money Engine (lib/money/*)"]
-  API --> Legs["Pure Route Leg Engine (lib/route/legs.ts)"]
-  API -- "BEGIN / SELECT FOR UPDATE / COMMIT" --> DB[("Supabase PostgreSQL")]
+  Browser["Browser (React 19 / Next.js UI)"] -- "REST JSON + 3s /version poll" --> API["Next.js App Router API Routes (Vercel)"]
+  API --> Auth["Signed Cookie Sessions & Zod (lib/auth, lib/validation)"]
+  API --> Money["Pure Money Engine (lib/money/)"]
+  API --> Store["Transactional Store (lib/store/db.ts + FOR UPDATE)"]
+  Store --> DB[("Supabase PostgreSQL")]
+  API -. "Optional geocoding (3s timeout, null fallback)" .-> Nominatim["OpenStreetMap Nominatim"]
 ```
+
+*External service resilience:* Stop geocoding calls Nominatim with a 3-second timeout and 1-request/sec throttle; if it times out or returns no match, the stop saves normally with `lat/lng = null` and appears in the route list and map fallback banner. No LLM or external API is ever in the critical booking/expense path.
 
 ### Key Design Decisions
-- **Isolated money engine (`lib/money/`):** Pure functions with zero database or UI imports.
-- **Integer minor units:** All stored amounts and calculations use integer minor units (`paise`/`cents`), never floats. Restricted to 2-decimal currencies (`INR`, `USD`, `EUR`, `GBP`, `AED`, `THB`, `SGD`).
-- **Transactional concurrency:** Mutations acquire a row lock (`SELECT ... FROM trips WHERE id = $1 FOR UPDATE`) inside a Postgres transaction and enforce `expectedVersion` checks.
-- **No PII leakage:** `password_hash` never leaves the server; `GET /api/trips` only lists the demo trip plus trips present in the caller's signed session cookie.
+
+- **Integer minor units only:** Every monetary amount (`amount_minor`, `share_minor`) is stored as an integer in paise/cents (`BIGINT` in Postgres) to prevent floating-point drift.
+- **Derived balances, never cached totals:** Net balances and settlement transfers are always recomputed deterministically from committed `expenses` and `expense_splits`.
+- **Per-trip `SELECT ... FOR UPDATE` locking:** Every mutation wraps inside a Postgres transaction that locks the `trips` row first (`withTrip` in [lib/store/db.ts](lib/store/db.ts)), serializing concurrent writes to the same trip cleanly across serverless instances.
+- **Optimistic `version` checks:** `stops`, `members`, and `expenses` carry an integer `version` column. Editing a stale record returns HTTP `409`, refreshes the workspace bundle, and preserves unsaved inputs.
+- **Server-controlled join dates:** `/api/trips/[id]/join` ignores any client-submitted date and records `todayInTimezone()` (`Asia/Kolkata` by default) plus a full `joined_at_ts` audit timestamp.
+- **Isolated money engine:** `lib/money/` has zero framework, database, or network imports so all math runs identically in SSR, API routes, client previews, and Vitest.
+
+### Database Schema (`supabase/schema.sql`)
+
+| Table | Purpose |
+|---|---|
+| `trips` | Trip metadata, dates, 2-decimal `currency`, unique `join_code`, `status`, integer `version` |
+| `members` | Travelers per trip, `role` (`admin` / `member`), `joined_at`, `joined_at_ts`, `left_at`, `upi_id`, `password_hash`, `version` |
+| `stops` | Ordered itinerary stops (`position`, `name`, `arrival_at`, `departure_at`, `stay_duration`, `notes`, `lat`, `lng`, `version`) |
+| `legs` | Consecutive `from_stop_id → to_stop_id` segments with travel `mode` |
+| `expenses` | Expense header, integer `amount_minor`, `category`, `expense_date`, `paid_by`, `split_type`, `is_fixed_cost`, `split_weights`, `version` |
+| `expense_splits` | Per-member integer `share_minor` rows summing strictly to `amount_minor` |
+| `settlement_payments` | Tracks `is_paid` and `paid_at` per `(trip_id, from_member_id, to_member_id, amount_minor)` transfer |
+| `activity_log` | Chronological audit log of trip, route, member, expense, override, and settlement actions |
+| `login_attempts` | Schema table reserved for rate-limiting state |
 
 ---
 
-## 🧮 How the Money Logic Works
+## 8. How the Money Logic Works
 
-### 1. Late Joiner and Early Leaver Rule
-Each member stores trip-local calendar dates `joinedAt` (`YYYY-MM-DD`) and optional `leftAt` (`YYYY-MM-DD`).
-- By default, a selected participant is eligible for an expense on `expenseDate` if and only if:
-  `joinedAt <= expenseDate` **and** (`leftAt` is null **or** `expenseDate <= leftAt`).
-- Members joining or leaving **exactly on** `expenseDate` are included for that day.
-- Ineligible members are excluded automatically and explained in `"Why was I charged?"`.
-- A **Trip Admin** may explicitly override eligibility (`overrideMemberIds`), which is logged in `activity_log`. Non-admins receive `HTTP 403` if they attempt an override.
+### 8.1 Late-Joiner & Early-Leaver Rule
 
-### 2. Rounding (Splits Always Sum Exactly)
-For an equal split of `totalMinor` integer minor units among `n` eligible participants:
+In [lib/money/split.ts](lib/money/split.ts), `evaluateMemberEligibility` compares `expenseDate` against each member's `joinedAt` and optional `leftAt` calendar dates (`YYYY-MM-DD`, inclusive on both endpoints):
+
+```ts
+const joinedBeforeOrOn = compareDateStrings(member.joinedAt, expenseDate) <= 0;
+const notLeftYet = !member.leftAt || compareDateStrings(expenseDate, member.leftAt) <= 0;
+```
+
+- **Default rule:** A member joining after `expenseDate` (`joined_after`) or leaving before `expenseDate` (`left_before`) is automatically excluded (`₹0.00`).
+- **Fixed / advance costs (`isFixedCost`):** Flagged visibly in the ledger so the group knows an upfront booking precedes later joiners; exclusion still follows the date/selection rules unless overridden.
+- **Admin override:** Only a Trip Admin can pass `overrideMemberIds` to include a date-ineligible member (`reason: "admin_override"`), which is recorded in `activity_log`.
+- **Server-controlled join date:** New joiners get `todayInTimezone()` (`Asia/Kolkata` default) on the server so UTC midnight offsets cannot shift an Indian user's join date onto the previous day.
+
+### 8.2 Rounding & Exact Minor-Unit Conservation
+
+- **Equal splits:** `base = Math.floor(amountMinor / count)` and `remainder = amountMinor % count`. One extra minor unit (`base + 1`) is given to `remainder` participants starting at `hashSeed(expenseId) % count` (or index `0` if unseeded), rotating rounding pennies across expenses so no single person repeatedly pays extra.
+- **Example (`₹1,000` among 3):** `100000` paise divided by `3` produces `[33334, 33333, 33333]` paise (`₹333.34 + ₹333.33 + ₹333.33 = ₹1,000.00`).
+- **Percentage & Weighted Shares:** `splitByWeightsLargestRemainder` uses exact `BigInt` Hamilton (largest-remainder) allocation: percentages scale to basis points (must sum to `10000` = `100%`), fractional shares scale by `100`, integer floors are assigned, and leftover paise go to the highest fractional remainders (tie-broken by rotated seed index).
+
+### 8.3 Net Balances
+
+For each member, `computeMemberBalances` computes:
+
 ```text
-base        = floor(totalMinor / n)
-remainder   = totalMinor % n
-startOffset = hash(expenseId) % n
-for k in 0 .. remainder - 1: participant[(startOffset + k) % n] receives (base + 1)
-all other participants receive base
+netMinor = paidMinor - consumedMinor
 ```
-- **Example:** ₹1,000 (`100000` paise) split 3 ways (with default `seed = 0`): `33334 + 33333 + 33333 = 100000` paise.
-- Rotating `startOffset` by a deterministic hash of `expenseId` ensures that over many expenses, remainder paise do not always land on the first person in the list.
-- For **exact splits**, assigned non-negative integer shares must belong to eligible members and sum strictly to `amountMinor`.
 
-### 3. Net Balance
-For each member:
-```text
-netMinor = sum(paid expenses) - sum(assigned splits)
-```
-- `netMinor > 0` → the group owes this person.
-- `netMinor < 0` → this person owes the group.
-- If a payer is also in the split, their own share is subtracted from their paid total so they are never owed by themselves.
-- Sum of `netMinor` across all members is always `0`.
+Because `paidMinor` counts the full expense amount paid by the payer and `consumedMinor` sums all `shareMinor` values owed by each member (including the payer's own share when included), a payer's own share cancels out automatically and `sum(netMinor)` across all members is always identically `0`.
 
-### 4. Debt Simplification (Minimized Settlement)
-- **Minimum number of transfers (exact for groups up to 14 people, greedy above that).**
-- Zero-balance members are filtered out first.
-- For `n <= 14` non-zero members, a bitmask dynamic program (`lib/money/settle.ts`) finds the maximum number of disjoint zero-sum subsets (`maxGroups`), guaranteeing the exact mathematical minimum of `n - maxGroups` transfers, and settles each subset independently.
-- Above 14 non-zero members, greedy largest-debtor to largest-creditor matching is used.
+### 8.4 Debt Simplification
 
-### 5. Worked Example (Rajasthan Scenario)
+Minimizing the exact number of cash transfers from arbitrary net balances is NP-hard in general (equivalent to maximum zero-sum subset partitioning). In [lib/money/settle.ts](lib/money/settle.ts):
 
-| Expense | Paid by | Amount | Eligible Split Among |
+- **`n <= 14` non-zero balances:** `simplifyDebts` runs a bitmask dynamic program (`dp[mask]`) to find the maximum partition into disjoint zero-sum subsets, producing the **guaranteed minimum** `n - maxGroups` transfers and collapsing circular debts (`A → B → C → A`) to zero transfers.
+- **`n > 14` non-zero balances:** Falls back cleanly to deterministic largest-creditor / largest-debtor greedy matching.
+
+### 8.5 Worked Rajasthan Example (Verified Output from `lib/store/seed.ts`)
+
+Running `computeTripSummary` directly on the seeded **Rajasthan Trip** produces:
+
+#### Seeded Expenses
+
+| Date | Title | Category | Paid By | Eligible Participants | Split Each | Total |
+|---|---|---|---|---|---|---|
+| `2026-12-07` | Jaipur Hotel Booking (Fixed) | `stay` | Aman | Aman, Riya, Karan *(Neha excluded: joined Dec 10)* | ₹3,000.00 | ₹9,000.00 |
+| `2026-12-08` | Jaipur Dinner (Day 2) | `food` | Riya | Aman, Riya, Karan *(Neha excluded: joined Dec 10)* | ₹800.00 | ₹2,400.00 |
+| `2026-12-10` | Pushkar Scooter Rental (Day 4) | `transport` | Karan | Aman, Riya, Karan, Neha | ₹300.00 | ₹1,200.00 |
+| **Total** | | | | | | **₹12,600.00** |
+
+#### Member Ledger & Net Balances
+
+| Member | Paid | Consumed (Fair Share) | Net Balance | Meaning |
+|---|---|---|---|---|
+| **Aman** | ₹9,000.00 | ₹4,100.00 | **+₹4,900.00** | Group owes Aman ₹4,900.00 |
+| **Riya** | ₹2,400.00 | ₹4,100.00 | **-₹1,700.00** | Riya owes ₹1,700.00 |
+| **Karan** | ₹1,200.00 | ₹4,100.00 | **-₹2,900.00** | Karan owes ₹2,900.00 |
+| **Neha** | ₹0.00 | ₹300.00 | **-₹300.00** | Neha owes ₹300.00 |
+| **Sum** | **₹12,600.00** | **₹12,600.00** | **₹0.00** | Ledger invariant holds |
+
+#### Minimized Final Settlement (3 Transfers)
+
+1. **Karan → Aman:** ₹2,900.00
+2. **Riya → Aman:** ₹1,700.00
+3. **Neha → Aman:** ₹300.00
+
+### 8.6 Concurrency Control
+
+Every write executes inside a PostgreSQL `BEGIN ... COMMIT` transaction locking the parent `trips` row (`SELECT ... FOR UPDATE`). Additionally, `updateStop`, `updateMember`, and `updateExpense` validate `expectedVersion`. If another collaborator modified the item first, the API throws `ConflictError` (**HTTP 409**), and the UI refreshes the latest trip state while keeping the user's unsaved form values intact so nothing is lost.
+
+---
+
+## 9. Edge Cases Handled
+
+Mapped to Section 5 of the problem statement with exact proofs from `tests/`:
+
+| # | Edge Case Scenario | How TripSplit Handles It | Proof (test file & exact test name) |
 |---|---|---|---|
-| Jaipur Hotel Booking (Fixed, Day 1) | Aman | ₹9,000 | Aman, Riya, Karan |
-| Jaipur Dinner (Day 2) | Riya | ₹2,400 | Aman, Riya, Karan |
-| Pushkar Scooter Rental (Day 4) | Karan | ₹1,200 | Aman, Riya, Karan, Neha |
+| 1 | **Uneven split / rounding** (₹1,000 among 3) | Splits integer paise into `33334 + 33333 + 33333` and rotates remainder paise across expense seeds | [tests/money.test.ts](tests/money.test.ts): `distributes remainder paise so equal splits sum exactly`; [tests/phase1.test.ts](tests/phase1.test.ts): `rotates remainder paise fairly across seeded expenses` |
+| 2 | **Late joiner added mid-trip** | Automatically excludes member from expenses dated before `joinedAt` unless a Trip Admin enables **Admin Include** override | [tests/money.test.ts](tests/money.test.ts): `excludes late joiners by default unless overridden by Admin`, `matches the Rajasthan worked example from README and PS` |
+| 3 | **Member joins or leaves on exact expense date** | Both `joinedAt <= expenseDate` and `expenseDate <= leftAt` are inclusive on calendar day `YYYY-MM-DD` | [tests/phase1.test.ts](tests/phase1.test.ts): `includes members joining or leaving exactly on the expense date` |
+| 4 | **Early leaver** | Expenses after `leftAt` automatically exclude the departed member and adjust per-person shares | [tests/money.test.ts](tests/money.test.ts): `excludes early leavers from expenses after their exit date` |
+| 5 | **Payer did not participate / payer joined late** | Payer receives full credit without being assigned a share; warns if payer's `joinedAt` is after `expenseDate` | [tests/phase1.test.ts](tests/phase1.test.ts): `handles payer not in split and warns if payer joined after expense date` |
+| 6 | **Circular & complex multi-party debts** | Collapses `A → B → C → A` to 0 transfers and uses bitmask DP for exact optimal transfers across 2,000 random trips | [tests/money.test.ts](tests/money.test.ts): `collapses circular debts (A -> B -> C -> A)`; [tests/phase1.test.ts](tests/phase1.test.ts): `satisfies zeroing-out and exact optimality across 2,000 random trips` |
+| 7 | **Exact / percent / shares mismatch or ineligible split assignment** | Rejects mismatched totals (`Exact` != total, `Percent` != 100%) and rejects non-zero shares assigned to excluded members | [tests/money.test.ts](tests/money.test.ts): `handles exact splits and rejects mismatched totals`; [tests/phase1.test.ts](tests/phase1.test.ts): `gives a clear error when exact split assigns non-zero share to an ineligible member`; [tests/phase4.test.ts](tests/phase4.test.ts): `rejects assigning non-zero percentage or share to a late joiner` |
+| 8 | **Mid-route stop insertion, deletion & reordering** | `rebuildLegs` preserves untouched leg IDs, propagates `A→B` mode onto `A→X` and `X→B` on insertion, and inherits `A→X` on deletion | [tests/legs.test.ts](tests/legs.test.ts): `inherits old A->B mode on both new legs when inserting in the middle and keeps untouched leg IDs`, `inherits A->X mode when deleting middle stop X between A and B`, `preserves adjacent pairs and falls back to incoming destination mode on reorder` |
+| 9 | **Concurrent edits (HTTP 409) & closed-trip lock** | Stale `expectedVersion` and mutations on closed trips throw `ConflictError` mapped to HTTP 409 | [tests/phase1.test.ts](tests/phase1.test.ts): `maps optimistic concurrency and closed-trip ConflictError to HTTP 409`; [tests/db.test.ts](tests/db.test.ts): `enforces closed-trip 409, optimistic concurrency 409, expense editing, and privacy filtering` *(runs when `TEST_DATABASE_URL` is set)* |
 
-Neha joined on Day 4 (`2026-12-10`), so she is automatically excluded from Day 1 & Day 2 expenses.
+---
 
-| Person | Paid | Consumed | Net |
+## 10. Authentication and Roles
+
+Real trips use simple **name + password accounts** (`scrypt` salted hashes in `password_hash`, signed HMAC-SHA256 `HttpOnly` session cookies in `lib/auth/session.ts`) specifically so **Trip Admin vs. Member permissions are genuinely enforced** on the server. The Demo Trip (`DEMO123`) needs no sign-in and provides one-click persona buttons.
+
+| Action | Trip Admin | Member | Guest (Unauthenticated) |
 |---|---|---|---|
-| Aman | ₹9,000 | ₹4,100 | +₹4,900 |
-| Riya | ₹2,400 | ₹4,100 | −₹1,700 |
-| Karan | ₹1,200 | ₹4,100 | −₹2,900 |
-| Neha | ₹0 | ₹300 | −₹300 |
-
-**Minimized Settlement (3 payments):** Karan pays Aman ₹2,900 · Riya pays Aman ₹1,700 · Neha pays Aman ₹300.
-
----
-
-## 🧪 Edge Cases Handled (Section 5 Matrix)
-
-| Scenario | Behaviour | Proving Test |
-|---|---|---|
-| Person joins mid-trip | Excluded from earlier expenses unless Admin overrides; join date recorded in trip timezone | [tests/money.test.ts](tests/money.test.ts) → `"excludes late joiners by default unless overridden by Admin"` |
-| Person leaves early | Excluded from expenses dated after `leftAt` (included on `leftAt` itself) | [tests/money.test.ts](tests/money.test.ts) → `"excludes early leavers from expenses after their exit date"` & [tests/phase1.test.ts](tests/phase1.test.ts) → `"includes members joining or leaving exactly on the expense date"` |
-| Expense split among only some people | Only selected eligible members receive shares | [tests/phase1.test.ts](tests/phase1.test.ts) → `"gives a clear error when exact split assigns non-zero share to an ineligible member"` |
-| Same person pays and is in split | Own share is subtracted from paid total (not owed to self) | [tests/money.test.ts](tests/money.test.ts) → `"matches the Rajasthan worked example from README and PS"` & `"explains why each member was charged or excluded per expense"` |
-| Amounts that don't divide evenly | Remainder paise distributed fairly so splits sum exactly to total | [tests/money.test.ts](tests/money.test.ts) → `"distributes remainder paise so equal splits sum exactly"` & [tests/phase1.test.ts](tests/phase1.test.ts) → `"rotates remainder paise fairly across seeded expenses"` |
-| Circular debts (`A→B→C→A`) & optimal transfers | Collapsed & solved to true minimum transfers (`n - maxGroups` for `n <= 14`) | [tests/money.test.ts](tests/money.test.ts) → `"collapses circular debts (A -> B -> C -> A)"` & [tests/phase1.test.ts](tests/phase1.test.ts) → 2,000-trip property test |
-| Two people editing at the same time | Postgres `FOR UPDATE` row lock + `expectedVersion` optimistic concurrency (`HTTP 409`) | [tests/db.test.ts](tests/db.test.ts) → `"enforces closed-trip 409, optimistic concurrency 409, expense editing, and privacy filtering"` |
-| New stop inserted between two stops | Positions re-indexed, untouched leg IDs kept, new legs inherit spanned mode | [tests/legs.test.ts](tests/legs.test.ts) → `"inherits old A->B mode on both new legs when inserting in the middle and keeps untouched leg IDs"` |
-| Travel mode changed between two stops | Validated via Zod and persisted on that leg for all members | [tests/phase1.test.ts](tests/phase1.test.ts) & [lib/store/db.ts](lib/store/db.ts) → `updateLegMode` |
+| View trip, route, map, explainer, balances & charts | Yes | Yes | Yes (Demo opens as Aman) |
+| Add/edit/reorder/delete stops & change leg travel modes (open trip) | Yes | Yes | No |
+| Add expenses & edit/delete own paid/logged expenses (open trip) | Yes | Yes | No |
+| Edit/delete **any** member's expenses | Yes | No | No |
+| Override late-joiner / early-leaver eligibility (`Admin Include`) | Yes | No | No |
+| Change member role, join date (`Set Join`), or `leftAt` status | Yes | No | No |
+| Edit own UPI ID (Admin can edit any member's UPI ID) | Yes (any) | Yes (own) | No |
+| Close & Settle trip or Reopen closed trip | Yes | No | No |
+| Toggle **Mark Paid** on a settlement transfer (even when closed) | Yes (any) | Yes (own payer/payee) | No |
 
 ---
 
-## 💻 Setup and Installation (Localhost & Supabase)
+## 11. Setup and Installation
 
-Local runs use the **same Supabase PostgreSQL project** via `DATABASE_URL`.
+### Option A: Run Locally (Fallback)
 
-### Prerequisites
-- Node.js `>= 18`
-- npm
-- A free [Supabase](https://supabase.com) project (grab the **Transaction Pooler** connection string on port `6543`)
+All persistence uses PostgreSQL (`DATABASE_URL`), so local runs connect to the same Supabase Postgres setup as production.
 
-### Steps
-```bash
-# 1. Clone the repository
-git clone https://github.com/princx0x/TripSplit.git
-cd TripSplit
+**Prerequisites:** Node.js 20+, npm, and a free [Supabase](https://supabase.com/) PostgreSQL project.
 
-# 2. Install dependencies
-npm install
+1. **Clone and install dependencies:**
+   ```bash
+   git clone https://github.com/princx0x/TripSplit.git
+   cd TripSplit
+   npm install
+   ```
+2. **Create `.env.local` from `.env.example`:**
+   ```bash
+   cp .env.example .env.local
+   ```
+   Fill in:
+   - `DATABASE_URL` — Supabase **Transaction Pooler** URI (port `6543`; URL-encode special characters in the password if any).
+   - `AUTH_SECRET` — random 32+ character string (e.g., `openssl rand -hex 32`).
+   - `TRIP_TIMEZONE=Asia/Kolkata` and `NEXT_PUBLIC_APP_URL=http://localhost:3000`.
+3. **Initialize the database schema:** Open your Supabase **SQL Editor**, paste the contents of [supabase/schema.sql](supabase/schema.sql), and click **Run** (the script is idempotent).
+4. **Seed the Rajasthan demo trip:**
+   ```bash
+   npx tsx scripts/seed.ts
+   ```
+   *(Pass `--reset` anytime to reset `trip-rajasthan-demo` cleanly.)*
+5. **Run tests and start the dev server:**
+   ```bash
+   npm test
+   npm run dev
+   ```
+   Open [http://localhost:3000](http://localhost:3000) and verify health at [http://localhost:3000/api/health](http://localhost:3000/api/health).
 
-# 3. Create your local environment file
-cp .env.example .env.local
-# Fill in DATABASE_URL and AUTH_SECRET (see Environment Variables below)
+### Option B: Deploy on Vercel + Supabase
 
-# 4. Initialize the database schema
-#    Open Supabase Dashboard -> SQL Editor -> paste & run: supabase/schema.sql
+1. Create a Supabase project, open **SQL Editor**, and run [supabase/schema.sql](supabase/schema.sql).
+2. Run `npx tsx scripts/seed.ts` locally against that `DATABASE_URL` to populate the Rajasthan demo trip.
+3. Import the GitHub repository into **Vercel** (Next.js preset).
+4. In **Vercel Project Settings → Environment Variables**, add:
+   - `DATABASE_URL` (Supabase transaction pooler URL)
+   - `AUTH_SECRET` (32+ char random secret)
+   - `TRIP_TIMEZONE=Asia/Kolkata`
+   - `NEXT_PUBLIC_APP_URL=https://trip-split-z9kh.vercel.app`
+5. Deploy and verify `GET /api/health` returns `{"ok":true}` (`HTTP 200`).
 
-# 5. Seed the pre-filled Rajasthan demo trip
-npm run seed
-# (or: npx tsx scripts/seed.ts)
+---
 
-# 6. Run unit tests
-npm test
+## 12. Environment Variables
 
-# 7. Start the localhost dev server
-npm run dev
-# -> http://localhost:3000
+| Variable | Required | Description | Where to get it |
+|---|---|---|---|
+| `DATABASE_URL` | **Required** | PostgreSQL connection string (Supabase transaction pooler, port `6543`) | Supabase → Project → Connect → Transaction Pooler |
+| `AUTH_SECRET` | **Required** (prod) | Secret (`>= 32` chars) used to sign `tripsplit_sessions` HTTP-only cookies | Generate locally (`openssl rand -hex 32`) |
+| `TRIP_TIMEZONE` | Optional | IANA timezone for server join dates (defaults to `Asia/Kolkata`) | Standard tz name (`Asia/Kolkata`) |
+| `NEXT_PUBLIC_APP_URL` | Optional | Base URL used when formatting shareable invite links | `http://localhost:3000` or your Vercel URL |
+| `GEMINI_API_KEY` | Optional | Reserved placeholder in `.env.example`; currently unused by the app | Not required — core app runs without any AI key |
+
+Exact contents of [.env.example](.env.example):
+
+```dotenv
+# Postgres (Supabase transaction pooler connection string)
+DATABASE_URL=
+# Random string, at least 32 chars. Generate: openssl rand -hex 32
+AUTH_SECRET=
+# Used to compute "today" and join dates
+TRIP_TIMEZONE=Asia/Kolkata
+# Base URL used when building invite links
+NEXT_PUBLIC_APP_URL=http://localhost:3000
+# Optional: only for the AI stop guide (Phase 4). The app must work without it.
+GEMINI_API_KEY=
 ```
 
----
-
-## 🔐 Environment Variables
-
-Copy `.env.example` to `.env.local` (`.env.local` is gitignored — never commit real secrets).
-
-| Variable | Required | Description |
-|---|---|---|
-| `DATABASE_URL` | **Yes** | Supabase PostgreSQL transaction pooler URI (port `6543`, `sslmode=require`) |
-| `AUTH_SECRET` | **Yes** (prod) | Random string ≥ 32 chars used to sign `HttpOnly` session cookies (`openssl rand -hex 32`) |
-| `TRIP_TIMEZONE` | Recommended | IANA timezone for trip-local join dates (defaults to `Asia/Kolkata`) |
-| `NEXT_PUBLIC_APP_URL` | Recommended | Base URL used for invite links (`http://localhost:3000` locally, Vercel URL in prod) |
-| `GEMINI_API_KEY` | Optional | Reserved for optional stop suggestions; app works completely without it |
+`.gitignore` excludes `.env`, `.env.*` (with `!.env.example`), `node_modules/`, `.next`, `data/`, `.vercel`, `*.zip`, `ps.pdf`, and `DETAILED_DOCS.md`.
 
 ---
 
-## ✔ Running Tests
+## 13. Running Tests
 
 ```bash
-# Run all deterministic unit, leg, auth, validation, and 2,000-trip property tests
-npm test
-
-# Optional: run Postgres integration tests against a throwaway schema/database
-TEST_DATABASE_URL="postgresql://..." npm run test:db
+npm test              # Runs unit, property, leg-reconciliation, auth, and validation tests
+npx tsc --noEmit      # TypeScript strict check
+npm run build         # Next.js production build check
+npm run test:db       # Optional Postgres integration test (requires TEST_DATABASE_URL)
 ```
+
+Current verified test status (`npm test`): **29 passed across 5 test files**, **1 skipped** (`tests/db.test.ts`, runs when `TEST_DATABASE_URL` is set):
+
+- [tests/money.test.ts](tests/money.test.ts) (8 tests): rounding conservation, exact splits, late joiners & overrides, early leavers, circular debt collapse, Rajasthan worked example, explainer report, UPI deep links.
+- [tests/phase1.test.ts](tests/phase1.test.ts) (8 tests): bitmask-DP optimality counterexamples, 2,000-trip random fuzz verification, seeded remainder rotation, inclusive boundary join/exit dates, payer-not-in-split warnings, exact-split ineligible errors, validation schemas, HTTP `409` conflict mapping.
+- [tests/phase4.test.ts](tests/phase4.test.ts) (5 tests): percentage & weighted shares splits, `BigInt` largest-remainder rounding, sum != `100%` rejection, late-joiner weight rejection, Zod schema checks.
+- [tests/legs.test.ts](tests/legs.test.ts) (6 tests): untouched leg ID preservation, mid-route insertion mode propagation, explicit first-leg override, deletion inheritance, reordering fallback.
+- [tests/auth.test.ts](tests/auth.test.ts) (2 tests): `scrypt` password hashing/verification, signed session cookie verification & tamper rejection.
+- [tests/db.test.ts](tests/db.test.ts) (1 integration test, skipped without `TEST_DATABASE_URL`): full Postgres round-trip covering closed-trip `409`, concurrent edit `409`, expense editing, and privacy-scoped trip listing.
 
 ---
 
-## 📁 Project Structure
+## 14. Project Structure
 
 ```text
 TripSplit/
 ├── app/
 │   ├── api/
-│   │   ├── health/route.ts               # DB health check (select 1)
-│   │   └── trips/                        # Trips, auth, join, members, stops, legs, expenses, settlements, version
-│   ├── join/[code]/page.tsx              # Shareable invite join page
-│   ├── trip/[id]/page.tsx                # Collaborative trip workspace
-│   ├── error.tsx                         # Friendly error boundary (e.g. DB unreachable)
-│   ├── globals.css
-│   ├── layout.tsx
-│   └── page.tsx                          # Home page (session-scoped trip list + demo CTA)
+│   │   ├── health/route.ts               # GET /api/health DB connectivity probe
+│   │   └── trips/                        # Trip CRUD, auth, join, stops, legs, expenses, settlements, /version
+│   ├── join/[code]/page.tsx              # Public invite & mid-trip join flow
+│   ├── trip/[id]/page.tsx                # SSR Trip Workspace entry
+│   ├── error.tsx                         # Friendly DB / runtime error boundary
+│   └── page.tsx                          # SSR home page (privacy-scoped trips)
 ├── components/
-│   ├── ExpensesTab.tsx                   # Add/Edit/Delete expenses, "Why was I charged?" explainer
-│   ├── HomeClient.tsx                    # Hero, demo card, join box, trip creation
-│   ├── MembersTab.tsx                    # Invite link, Admin join/exit controls, UPI editor, activity log
-│   ├── RouteTab.tsx                      # Multi-stop editor, mid-route insertion, travel modes
-│   ├── SettlementTab.tsx                 # Remaining progress, UPI links/QR, WhatsApp/PDF export, Recharts
-│   └── TripWorkspace.tsx                 # Header, 1-click demo switcher, sign-in modal, 3s version sync
+│   ├── ExpensesTab.tsx                   # Expense form (equal/exact/percent/shares) + "Why was I charged?"
+│   ├── HomeClient.tsx                    # Landing page, Create Trip modal, Join Code bar
+│   ├── MembersTab.tsx                    # Invite link, Admin join/exit/role editor, Activity Log
+│   ├── RouteMap.tsx                      # Client-only Leaflet + OpenStreetMap route map
+│   ├── RouteTab.tsx                      # Shared multi-stop planner with List/Map toggle
+│   ├── SettlementTab.tsx                 # KPIs, Recharts analytics, UPI QR, Mark Paid, WhatsApp/PDF export
+│   └── TripWorkspace.tsx                 # Top navbar, demo switcher, 3s visibility-aware sync, Overview
 ├── lib/
-│   ├── auth/                             # scrypt password hashing, HMAC session cookies, error/rate-limit helpers
-│   ├── money/                            # Pure deterministic split, explain, UPI, and optimal DP settlement engine
-│   ├── route/legs.ts                     # Pure stop-leg reconciliation preserving IDs and travel modes
-│   ├── store/                            # Postgres pool singleton, transactional queries, demo seed data
-│   ├── env.ts                            # Runtime environment validation
-│   ├── time.ts                           # Timezone-aware calendar date helper
-│   └── validation.ts                     # Zod schemas for all API inputs
-├── scripts/seed.ts                       # Idempotent Supabase demo trip seeder
-├── supabase/schema.sql                   # PostgreSQL schema
-├── tests/                                # Vitest suite (money, legs, auth, phase1 property tests, db)
-├── .env.example
-└── README.md
+│   ├── auth/                             # Cookie sessions, scrypt hashing, HTTP error mapping, reset rate limit
+│   ├── money/                            # Isolated pure deterministic ledger (split, settle, explain, upi)
+│   ├── route/                            # Pure leg reconciliation (legs.ts) & Nominatim geocoder (geocode.ts)
+│   ├── store/                            # Postgres pooler (pool.ts), transactional queries (db.ts), demo seed
+│   ├── env.ts / time.ts / validation.ts  # Env checks, timezone calendar dates, Zod schemas
+├── scripts/seed.ts                       # CLI demo seeder (npx tsx scripts/seed.ts [--reset])
+├── supabase/schema.sql                   # Idempotent Postgres DDL & column upgrades
+└── tests/                                # Vitest suite (money, legs, auth, phase1, phase4, db integration)
 ```
 
 ---
 
-## 🤖 AI Usage and Declarations
+## 15. AI Usage and Declarations
 
-- **AI coding assistants used:** Antigravity (Google DeepMind) for scaffolding, refactoring, UI components, database integration, and test generation.
-- **Human-reviewed:** All money-engine logic (`lib/money/`) and route-leg logic (`lib/route/legs.ts`) were verified against hand-calculated examples, counterexamples, and 2,000+ randomized property tests.
-- **No LLM in the money path:** All splits, eligibility checks, net balances, and optimal settlements are computed strictly by deterministic TypeScript code.
-- **Open-source libraries used:** Next.js 15, React 19, TypeScript, Tailwind CSS v4, Lucide React, Recharts, Zod, `pg`, `qrcode.react`, Vitest, `tsx`.
-- **Code written during the event window:** Built during the GDG IIT Patna × Hack2Skill event window (7 Dec 2026 – 8 Dec 2026).
-
----
-
-## ⚠️ Known Limitations
-
-- Multi-user sync uses visibility-aware 3-second HTTP polling (`/api/trips/[id]/version`) rather than WebSockets for full compatibility with Vercel serverless functions.
-- Supported currencies are limited to 2-decimal currencies (`INR`, `USD`, `EUR`, `GBP`, `AED`, `THB`, `SGD`) so minor-unit integer arithmetic remains uniform.
+- **Event window:** Developed for the **GDG IIT Patna × Hack2Skill "TripSplit" Hackathon** within the competition window (7 Dec 09:00 IST – 8 Dec 18:00 IST).
+- **Use of AI coding assistants:** AI coding assistants were used during scaffolding, Postgres migration refactoring, test authoring, and documentation drafting. All generated code was verified via TypeScript (`npx tsc --noEmit`), Next.js production builds (`npm run build`), Vitest suites (`npm test`), and manual deployment checks.
+- **No LLM in the money path:** Every split, remainder allocation, balance calculation, and debt simplification in `lib/money/` is 100% deterministic integer math covered by unit and 2,000-trip property tests. No LLM is called anywhere at runtime in TripSplit.
+- **Open-source libraries:** Built on Next.js, React, TypeScript, Tailwind CSS, Lucide React, `pg`, Zod, Recharts, Leaflet / OpenStreetMap, `qrcode.react`, and Vitest (versions listed in Section 6).
 
 ---
 
-## 🙌 Acknowledgements
+## 16. Known Limitations
 
-Built for **GDG IIT Patna × Hack2Skill** — Problem Statement 1: TripSplit.
+- **Polling-based sync:** Collaborator sync polls `/api/trips/[id]/version` every 3 seconds when the browser tab is visible rather than pushing real-time WebSocket events.
+- **Best-effort geocoding:** Newly added stops rely on OpenStreetMap Nominatim (throttled to 1 req/sec with a 3-second timeout); obscure place names may fall back to list-only display until coordinates are resolvable.
+- **Single currency per trip (2-decimal allowlist):** Trips use one base currency chosen from `INR`, `USD`, `EUR`, `GBP`, `AED`, `THB`, and `SGD` with `/ 100` minor-unit formatting.
+- **Reserved database/env placeholders:** `login_attempts` (in `supabase/schema.sql`) and `GEMINI_API_KEY` (in `.env.example`) are present as unused optional placeholders because authentication rate-limiting and the optional AI stop guide were intentionally omitted to keep the core ledger focused and reliable.
+- **DB integration test requires `TEST_DATABASE_URL`:** `tests/db.test.ts` skips during `npm test` unless `TEST_DATABASE_URL` is configured.
+
+---
+
+## 17. Author and Acknowledgements
+
+- **Author:** [TODO: add your full name] ([TODO: add GitHub / LinkedIn / portfolio link])
+- **Repository:** https://github.com/princx0x/TripSplit
+- **Acknowledgements:** Thank you to **GDG IIT Patna** and **Hack2Skill** for hosting the TripSplit hackathon and designing a thoughtful real-world financial edge-case problem statement.
