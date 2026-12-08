@@ -89,6 +89,7 @@ The demo trip reproduces the sample scenario from the problem statement: **Delhi
 | 5 | **Activity log** | Chronological audit trail of trip creation, joins, route edits, expense changes (old → new), admin overrides, and settlements | Group tab → `Activity Log` |
 | 6 | **Privacy-scoped Home trip list** | Home page lists only the Demo Trip plus trips the visitor has a valid session for | Home page (`/`) |
 | 7 | **Interactive Route Map** | Leaflet + OpenStreetMap route view with color-coded leg polylines, mode icons at midpoints, Nominatim geocoding, and list fallback | Route tab → `Map` |
+| 8 | **Percentage (%) & Weighted Shares splits** | Supports percentage splits (validated to sum to 100%) and arbitrary weight shares using deterministic largest-remainder `BigInt` rounding | Expenses tab → `Split Type` |
 
 ---
 

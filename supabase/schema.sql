@@ -69,6 +69,7 @@ create table if not exists expenses (
   is_fixed_cost boolean not null default false,
   selected_member_ids text[] not null default '{}',
   override_member_ids text[] not null default '{}',
+  split_weights jsonb,
   created_by_member_id text,
   outside_trip_window boolean not null default false,
   version int not null default 1,
@@ -122,3 +123,4 @@ create table if not exists login_attempts (
 -- Idempotent column upgrades for existing databases
 alter table stops add column if not exists lat double precision;
 alter table stops add column if not exists lng double precision;
+alter table expenses add column if not exists split_weights jsonb;

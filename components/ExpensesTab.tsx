@@ -80,6 +80,10 @@ export function ExpensesTab({
   const [exactAmountsMajor, setExactAmountsMajor] = useState<
     Record<string, string>
   >({});
+  const [percentValues, setPercentValues] = useState<Record<string, string>>(
+    {}
+  );
+  const [shareWeights, setShareWeights] = useState<Record<string, string>>({});
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,6 +132,8 @@ export function ExpensesTab({
     setSelectedIds(bundle.members.map((m) => m.id));
     setOverrideIds([]);
     setExactAmountsMajor({});
+    setPercentValues({});
+    setShareWeights({});
   }
 
   function startEditExpense(exp: ExpenseRecord) {
@@ -147,6 +153,19 @@ export function ExpensesTab({
       exactMap[s.memberId] = (s.shareMinor / 100).toString();
     }
     setExactAmountsMajor(exactMap);
+    const pctMap: Record<string, string> = {};
+    const shMap: Record<string, string> = {};
+    if (exp.splitType === "percent" && exp.splitWeights) {
+      for (const [mid, val] of Object.entries(exp.splitWeights)) {
+        pctMap[mid] = String(val);
+      }
+    } else if (exp.splitType === "shares" && exp.splitWeights) {
+      for (const [mid, val] of Object.entries(exp.splitWeights)) {
+        shMap[mid] = String(val);
+      }
+    }
+    setPercentValues(pctMap);
+    setShareWeights(shMap);
     setError(null);
     setShowForm(true);
   }
@@ -218,6 +237,46 @@ export function ExpensesTab({
       }
     }
 
+    let splitWeightsPayload: Record<string, number> | undefined;
+    if (splitType === "percent") {
+      const weights: Record<string, number> = {};
+      let totalBps = 0;
+      for (const item of includedMembers) {
+        const val = Number(percentValues[item.memberId] || "0");
+        if (!Number.isFinite(val) || val < 0) {
+          setError("Percentages must be valid non-negative numbers.");
+          return;
+        }
+        weights[item.memberId] = val;
+        totalBps += Math.round(val * 100);
+      }
+      if (totalBps !== 10000) {
+        setError(
+          `Percentages must sum to 100% (currently ${(totalBps / 100).toFixed(2)}%).`
+        );
+        return;
+      }
+      splitWeightsPayload = weights;
+    } else if (splitType === "shares") {
+      const weights: Record<string, number> = {};
+      let totalScaled = 0;
+      for (const item of includedMembers) {
+        const raw = (shareWeights[item.memberId] ?? "").trim();
+        const val = Number(raw === "" ? "1" : raw);
+        if (!Number.isFinite(val) || val < 0) {
+          setError("Shares must be valid non-negative numbers.");
+          return;
+        }
+        weights[item.memberId] = val;
+        totalScaled += Math.round(val * 100);
+      }
+      if (totalScaled <= 0) {
+        setError("Total shares must be greater than zero.");
+        return;
+      }
+      splitWeightsPayload = weights;
+    }
+
     setBusy(true);
     try {
       const isEditing = Boolean(editingExpenseId);
@@ -242,6 +301,7 @@ export function ExpensesTab({
           overrideMemberIds: isAdmin ? overrideIds : [],
           exactAmountsMinor:
             splitType === "exact" ? exactAmountsMinor : undefined,
+          splitWeights: splitWeightsPayload,
         }),
       });
       const data = await res.json();
@@ -605,11 +665,24 @@ export function ExpensesTab({
               </label>
               <select
                 value={splitType}
-                onChange={(e) => setSplitType(e.target.value as SplitType)}
+                onChange={(e) => {
+                  const next = e.target.value as SplitType;
+                  setSplitType(next);
+                  if (
+                    next === "shares" &&
+                    Object.keys(shareWeights).length === 0
+                  ) {
+                    const init: Record<string, string> = {};
+                    for (const m of bundle.members) init[m.id] = "1";
+                    setShareWeights(init);
+                  }
+                }}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
               >
                 <option value="equal">Equal Split</option>
                 <option value="exact">Exact Amounts</option>
+                <option value="percent">Percentage (%)</option>
+                <option value="shares">Weighted Shares</option>
               </select>
             </div>
             <div className="flex items-end pb-2">
@@ -626,9 +699,38 @@ export function ExpensesTab({
           </div>
 
           <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Participants & Late-Joiner / Early-Leaver Eligibility
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Participants & Late-Joiner / Early-Leaver Eligibility
+              </p>
+              {splitType === "percent" && (() => {
+                const totalPct = includedMembers.reduce(
+                  (acc, item) => acc + (Number(percentValues[item.memberId] || "0") || 0),
+                  0
+                );
+                const exact100 = Math.round(totalPct * 100) === 10000;
+                return (
+                  <span
+                    className={`text-xs font-semibold ${
+                      exact100 ? "text-emerald-700" : "text-amber-700"
+                    }`}
+                  >
+                    Total: {totalPct.toFixed(1)}% / 100%
+                  </span>
+                );
+              })()}
+              {splitType === "shares" && (() => {
+                const totalSh = includedMembers.reduce((acc, item) => {
+                  const raw = (shareWeights[item.memberId] ?? "").trim();
+                  return acc + (Number(raw === "" ? "1" : raw) || 0);
+                }, 0);
+                return (
+                  <span className="text-xs font-semibold text-slate-600">
+                    Total shares: {totalSh}
+                  </span>
+                );
+              })()}
+            </div>
             <div className="grid gap-2 sm:grid-cols-2">
               {bundle.members.map((m) => {
                 const status = liveEligibility.find(
@@ -694,6 +796,45 @@ export function ExpensesTab({
                           }
                           className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right text-xs"
                         />
+                      )}
+                      {splitType === "percent" && status?.included && (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max="100"
+                            placeholder="0"
+                            value={percentValues[m.id] ?? ""}
+                            onChange={(e) =>
+                              setPercentValues((prev) => ({
+                                ...prev,
+                                [m.id]: e.target.value,
+                              }))
+                            }
+                            className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right text-xs"
+                          />
+                          <span className="text-xs text-slate-500">%</span>
+                        </div>
+                      )}
+                      {splitType === "shares" && status?.included && (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="0"
+                            placeholder="1"
+                            value={shareWeights[m.id] ?? "1"}
+                            onChange={(e) =>
+                              setShareWeights((prev) => ({
+                                ...prev,
+                                [m.id]: e.target.value,
+                              }))
+                            }
+                            className="w-16 rounded-lg border border-slate-300 px-2 py-1 text-right text-xs"
+                          />
+                          <span className="text-xs text-slate-500">sh</span>
+                        </div>
                       )}
                     </div>
                   </div>

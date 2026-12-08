@@ -119,6 +119,8 @@ export interface ComputeSplitsInput {
   selectedMemberIds: string[];
   overrideMemberIds?: string[];
   exactAmountsMinor?: Record<string, number>;
+  /** Weight values per memberId: percentages (0-100) for "percent", or share counts for "shares". */
+  splitWeights?: Record<string, number>;
   /** Optional deterministic seed (e.g. expense ID) to rotate remainder paise fairly. */
   seed?: string | number;
 }
@@ -168,6 +170,86 @@ export function checkPayerEligibility(
 }
 
 /**
+ * Largest-remainder (Hamilton) allocation using exact BigInt arithmetic
+ * so splits always sum strictly to `amountMinor`.
+ */
+export function splitByWeightsLargestRemainder(
+  amountMinor: number,
+  weights: Array<{ memberId: string; weightInt: number }>,
+  seed?: string | number
+): ExpenseSplit[] {
+  const totalWeight = weights.reduce((s, w) => s + w.weightInt, 0);
+  if (totalWeight <= 0) {
+    throw new Error("Total split weights must be greater than zero.");
+  }
+
+  const totalMinorBig = BigInt(amountMinor);
+  const totalWeightBig = BigInt(totalWeight);
+  const count = weights.length;
+  const startOffset = hashSeed(seed) % count;
+
+  const items = weights.map((w, idx) => {
+    const num = totalMinorBig * BigInt(w.weightInt);
+    const base = Number(num / totalWeightBig);
+    const rem = Number(num % totalWeightBig);
+    const rotatedIdx = (idx - startOffset + count) % count;
+    return {
+      memberId: w.memberId,
+      base,
+      rem,
+      rotatedIdx,
+      origIdx: idx,
+    };
+  });
+
+  const baseSum = items.reduce((s, x) => s + x.base, 0);
+  const leftover = amountMinor - baseSum;
+
+  const byRemainder = [...items].sort(
+    (a, b) => b.rem - a.rem || a.rotatedIdx - b.rotatedIdx
+  );
+
+  const bonusSet = new Set<number>(
+    byRemainder.slice(0, leftover).map((x) => x.origIdx)
+  );
+
+  return items.map((item) => ({
+    memberId: item.memberId,
+    shareMinor: bonusSet.has(item.origIdx) ? item.base + 1 : item.base,
+  }));
+}
+
+function assertNoIneligibleWeights(
+  weightsMap: Record<string, number>,
+  includedSet: Set<string>,
+  members: MoneyMember[],
+  eligibility: MemberEligibility[],
+  expenseDate: string,
+  kindLabel: string
+) {
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  for (const [memberId, val] of Object.entries(weightsMap)) {
+    if (!Number.isFinite(val) || val < 0) {
+      throw new Error(`${kindLabel} values must be non-negative numbers.`);
+    }
+    if (val > 0 && !includedSet.has(memberId)) {
+      const m = memberById.get(memberId);
+      const elig = eligibility.find((e) => e.memberId === memberId);
+      const name = m?.displayName ?? memberId;
+      const reasonText =
+        elig?.reason === "joined_after"
+          ? `joined on ${m?.joinedAt} (after expense date ${expenseDate})`
+          : elig?.reason === "left_before"
+            ? `left on ${m?.leftAt} (before expense date ${expenseDate})`
+            : "not selected for this expense";
+      throw new Error(
+        `${name} cannot be assigned ${kindLabel} because they are ineligible (${reasonText}).`
+      );
+    }
+  }
+}
+
+/**
  * Computes integer minor-unit splits for an expense.
  * Guarantees splits sum exactly to `amountMinor`.
  */
@@ -214,10 +296,67 @@ export function computeExpenseSplits(
     return { splits, eligibility };
   }
 
+  const includedSet = new Set(includedIds);
+
+  if (splitType === "percent") {
+    const pctMap = input.splitWeights ?? {};
+    assertNoIneligibleWeights(
+      pctMap,
+      includedSet,
+      input.members,
+      eligibility,
+      input.expenseDate,
+      "percentage"
+    );
+
+    const weights = includedIds.map((memberId) => ({
+      memberId,
+      weightInt: Math.round((pctMap[memberId] ?? 0) * 100), // basis points (100% = 10000)
+    }));
+    const totalBps = weights.reduce((s, w) => s + w.weightInt, 0);
+    if (totalBps !== 10000) {
+      throw new Error(
+        `Percentages must sum to 100% (currently ${(totalBps / 100).toFixed(2)}%).`
+      );
+    }
+    const splits = splitByWeightsLargestRemainder(
+      amountMinor,
+      weights,
+      input.seed
+    );
+    return { splits, eligibility };
+  }
+
+  if (splitType === "shares") {
+    const shareMap = input.splitWeights ?? {};
+    assertNoIneligibleWeights(
+      shareMap,
+      includedSet,
+      input.members,
+      eligibility,
+      input.expenseDate,
+      "shares"
+    );
+
+    const weights = includedIds.map((memberId) => ({
+      memberId,
+      weightInt: Math.round((shareMap[memberId] ?? 0) * 100),
+    }));
+    const totalScaled = weights.reduce((s, w) => s + w.weightInt, 0);
+    if (totalScaled <= 0) {
+      throw new Error("Total shares must be greater than zero.");
+    }
+    const splits = splitByWeightsLargestRemainder(
+      amountMinor,
+      weights,
+      input.seed
+    );
+    return { splits, eligibility };
+  }
+
   // Exact split: verify no ineligible/excluded member was assigned a non-zero amount
   const exactMap = input.exactAmountsMinor ?? {};
   const memberById = new Map(input.members.map((m) => [m.id, m]));
-  const includedSet = new Set(includedIds);
 
   for (const [memberId, rawShare] of Object.entries(exactMap)) {
     if (!Number.isInteger(rawShare) || rawShare < 0) {

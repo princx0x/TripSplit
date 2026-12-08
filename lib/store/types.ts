@@ -72,6 +72,7 @@ export interface ExpenseRecord {
   selectedMemberIds: string[];
   overrideMemberIds: string[];
   splits: ExpenseSplit[];
+  splitWeights?: Record<string, number> | null;
   createdByMemberId?: string;
   outsideTripWindow?: boolean;
   version: number;

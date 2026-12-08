@@ -19,7 +19,7 @@ export const EXPENSE_CATEGORIES = [
   "other",
 ] as const;
 
-export const SPLIT_TYPES = ["equal", "exact"] as const;
+export const SPLIT_TYPES = ["equal", "exact", "percent", "shares"] as const;
 
 export const TRAVEL_MODES = [
   "car",
@@ -148,6 +148,9 @@ export const expenseBodySchema = z.object({
   overrideMemberIds: z.array(z.string().min(1)).optional().default([]),
   exactAmountsMinor: z
     .record(z.string(), z.number().int().min(0))
+    .optional(),
+  splitWeights: z
+    .record(z.string(), z.number().min(0))
     .optional(),
 });
 

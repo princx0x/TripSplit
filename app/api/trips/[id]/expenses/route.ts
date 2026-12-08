@@ -26,6 +26,7 @@ export async function POST(
       selectedMemberIds: body.selectedMemberIds,
       overrideMemberIds: body.overrideMemberIds,
       exactAmountsMinor: body.exactAmountsMinor,
+      splitWeights: body.splitWeights,
       actorMemberId,
     });
 
@@ -56,6 +57,7 @@ export async function PATCH(
       selectedMemberIds: body.selectedMemberIds,
       overrideMemberIds: body.overrideMemberIds,
       exactAmountsMinor: body.exactAmountsMinor,
+      splitWeights: body.splitWeights,
       expectedVersion: body.expectedVersion,
       actorMemberId,
     });

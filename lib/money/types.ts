@@ -16,7 +16,7 @@ export type ExpenseCategory =
   | "shopping"
   | "other";
 
-export type SplitType = "equal" | "exact";
+export type SplitType = "equal" | "exact" | "percent" | "shares";
 
 export interface MoneyMember {
   id: string;

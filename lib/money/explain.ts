@@ -91,6 +91,14 @@ export function explainExpenseCharges(params: {
         includedCount - remainder
       })`;
     }
+  } else if (expense.splitType === "percent") {
+    formulaSummary = `Percentage split across ${includedCount} ${
+      includedCount === 1 ? "person" : "people"
+    } totaling ${fmt(expense.amountMinor, currency)}`;
+  } else if (expense.splitType === "shares") {
+    formulaSummary = `Weighted shares split across ${includedCount} ${
+      includedCount === 1 ? "person" : "people"
+    } totaling ${fmt(expense.amountMinor, currency)}`;
   } else {
     formulaSummary = `Exact split across ${includedCount} ${
       includedCount === 1 ? "person" : "people"
@@ -133,7 +141,11 @@ export function explainExpenseCharges(params: {
             ? `${m.displayName} was active on ${expense.expenseDate} (joined ${m.joinedAt}) and included in the equal split among ${includedCount} ${
                 includedCount === 1 ? "person" : "people"
               } (${fmt(shareMinor, currency)}).`
-            : `${m.displayName} was active on ${expense.expenseDate} and assigned an exact share of ${fmt(shareMinor, currency)}.`;
+            : expense.splitType === "percent"
+              ? `${m.displayName} was active on ${expense.expenseDate} and charged ${fmt(shareMinor, currency)} by percentage share.`
+              : expense.splitType === "shares"
+                ? `${m.displayName} was active on ${expense.expenseDate} and charged ${fmt(shareMinor, currency)} by weighted shares.`
+                : `${m.displayName} was active on ${expense.expenseDate} and assigned an exact share of ${fmt(shareMinor, currency)}.`;
 
         if (paidMinor > 0) {
           explanation = `${baseDesc} Because ${m.displayName} paid ${fmt(

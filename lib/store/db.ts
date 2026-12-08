@@ -195,6 +195,7 @@ async function ensureSchemaUpgrades(pool: Pool): Promise<void> {
       await pool.query(`
         alter table stops add column if not exists lat double precision;
         alter table stops add column if not exists lng double precision;
+        alter table expenses add column if not exists split_weights jsonb;
       `);
       // Backfill demo stop coordinates if already seeded before map feature
       await pool.query(`
@@ -351,6 +352,10 @@ async function buildBundle(
     overrideMemberIds: Array.isArray(row.override_member_ids)
       ? (row.override_member_ids as string[])
       : [],
+    splitWeights:
+      row.split_weights && typeof row.split_weights === "object"
+        ? (row.split_weights as Record<string, number>)
+        : undefined,
     splits: splitsByExpense.get(String(row.id)) ?? [],
     createdByMemberId: row.created_by_member_id
       ? String(row.created_by_member_id)
@@ -1191,6 +1196,7 @@ export async function addExpense(
     selectedMemberIds: string[];
     overrideMemberIds?: string[];
     exactAmountsMinor?: Record<string, number>;
+    splitWeights?: Record<string, number>;
     actorMemberId: string | null;
   }
 ): Promise<TripBundle> {
@@ -1226,6 +1232,7 @@ export async function addExpense(
       selectedMemberIds: input.selectedMemberIds,
       overrideMemberIds: input.overrideMemberIds,
       exactAmountsMinor: input.exactAmountsMinor,
+      splitWeights: input.splitWeights,
       seed: expenseId,
     });
 
@@ -1250,9 +1257,15 @@ export async function addExpense(
       );
     }
 
+    const storedSplitWeights =
+      input.splitWeights &&
+      (input.splitType === "percent" || input.splitType === "shares")
+        ? JSON.stringify(input.splitWeights)
+        : null;
+
     await client.query(
-      `insert into expenses (id, trip_id, title, amount_minor, category, expense_date, paid_by, split_type, is_fixed_cost, selected_member_ids, override_member_ids, created_by_member_id, outside_trip_window, version, created_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, now())`,
+      `insert into expenses (id, trip_id, title, amount_minor, category, expense_date, paid_by, split_type, is_fixed_cost, selected_member_ids, override_member_ids, split_weights, created_by_member_id, outside_trip_window, version, created_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1, now())`,
       [
         expenseId,
         trip.id,
@@ -1265,6 +1278,7 @@ export async function addExpense(
         input.isFixedCost,
         input.selectedMemberIds,
         input.overrideMemberIds ?? [],
+        storedSplitWeights,
         actor.id,
         outsideWindow,
       ]
@@ -1312,6 +1326,7 @@ export async function updateExpense(
     selectedMemberIds: string[];
     overrideMemberIds?: string[];
     exactAmountsMinor?: Record<string, number>;
+    splitWeights?: Record<string, number>;
     expectedVersion?: number;
     actorMemberId: string | null;
   }
@@ -1379,6 +1394,7 @@ export async function updateExpense(
       selectedMemberIds: input.selectedMemberIds,
       overrideMemberIds: input.overrideMemberIds,
       exactAmountsMinor: input.exactAmountsMinor,
+      splitWeights: input.splitWeights,
       seed: expenseId,
     });
 
@@ -1408,12 +1424,18 @@ export async function updateExpense(
     const newTitle = input.title.trim();
     const newAmount = (input.amountMinor / 100).toFixed(2);
 
+    const storedSplitWeights =
+      input.splitWeights &&
+      (input.splitType === "percent" || input.splitType === "shares")
+        ? JSON.stringify(input.splitWeights)
+        : null;
+
     await client.query(
       `update expenses
        set title = $1, amount_minor = $2, category = $3, expense_date = $4, paid_by = $5,
            split_type = $6, is_fixed_cost = $7, selected_member_ids = $8, override_member_ids = $9,
-           outside_trip_window = $10, version = version + 1
-       where id = $11 and trip_id = $12`,
+           split_weights = $10, outside_trip_window = $11, version = version + 1
+       where id = $12 and trip_id = $13`,
       [
         newTitle,
         input.amountMinor,
@@ -1424,6 +1446,7 @@ export async function updateExpense(
         input.isFixedCost,
         input.selectedMemberIds,
         input.overrideMemberIds ?? [],
+        storedSplitWeights,
         outsideWindow,
         expenseId,
         trip.id,
