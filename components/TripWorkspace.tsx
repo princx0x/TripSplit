@@ -43,7 +43,7 @@ export function TripWorkspace({ initialBundle }: TripWorkspaceProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<"live" | "reconnecting">("live");
-  const [lastCheckAt, setLastCheckAt] = useState<number>(() => Date.now());
+  const [lastCheckAt, setLastCheckAt] = useState<number>(0);
   const [statusError, setStatusError] = useState<string | null>(null);
 
   // Sign-in modal state
@@ -404,7 +404,11 @@ export function TripWorkspace({ initialBundle }: TripWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => void refreshTrip()}
-                title={`Last synced ${new Date(lastCheckAt).toLocaleTimeString()}`}
+                title={
+                  lastCheckAt > 0
+                    ? `Last synced ${new Date(lastCheckAt).toLocaleTimeString()}`
+                    : "Syncing live"
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
               >
                 <span
