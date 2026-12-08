@@ -10,7 +10,6 @@ Plan multi-stop group trips together, apply fair late-joiner and early-leaver ex
 
 - **Live demo:** https://trip-split-z9kh.vercel.app/
 - **GitHub:** https://github.com/princx0x/TripSplit
-- **Demo video:** [TODO: paste demo video link]
 
 ---
 
@@ -431,6 +430,6 @@ TripSplit/
 
 ## 17. Author and Acknowledgements
 
-- **Author:** [TODO: add your full name] ([TODO: add GitHub / LinkedIn / portfolio link])
+- **Author:** Prince Saxena(https://github.com/princx0x)
 - **Repository:** https://github.com/princx0x/TripSplit
 - **Acknowledgements:** Thank you to **GDG IIT Patna** and **Hack2Skill** for hosting the TripSplit hackathon and designing a thoughtful real-world financial edge-case problem statement.
