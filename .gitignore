@@ -156,8 +156,10 @@ vite.config.ts.timestamp-*
 .nx/workspace-data
 .nx/migrate-runs
 
-# Local Files
+# Local Files & Deployment
 ps.pdf
 data/
 DETAILED_DOCS.md
 *.zip
+.vercel
+.DS_Store
